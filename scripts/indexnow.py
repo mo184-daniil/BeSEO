@@ -28,8 +28,9 @@ import sys
 import urllib.error
 import urllib.request
 
-if hasattr(sys.stdout, "reconfigure"):  # консоль Windows по умолчанию не печатает ✓ и ✗
-    sys.stdout.reconfigure(encoding="utf-8", errors="replace")
+for _stream in (sys.stdout, sys.stderr):  # консоль Windows по умолчанию не печатает ✓ и ✗; построчно — вывод виден сразу
+    if hasattr(_stream, "reconfigure"):
+        _stream.reconfigure(encoding="utf-8", errors="replace", line_buffering=True)
 
 ENDPOINT = "https://api.indexnow.org/indexnow"  # общий адрес: сам раздаёт всем поисковикам IndexNow
 UA = "beseo-indexnow/1.0"

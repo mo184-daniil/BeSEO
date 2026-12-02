@@ -18,7 +18,13 @@ canonical, Open Graph и noindex по коду (Next.js App Router — точн�
 
 Каждая строка начинается с ID пункта чек-листа (knowledge/checklist/INDEX.md):
   ✓ — в порядке, ! — посмотреть, ✗ — сломано, · — справка (не считается).
-Код выхода: 0 — нет ✗; 1 — есть ✗; 2 — не указан ни домен, ни --local, ни флаг Telegram.
+Код выхода: 0 — нет ✗; 1 — есть ✗ (это находки на сайте, а не поломка скрипта — так и пишет последней строкой);
+2 — не указан ни домен, ни --local, ни флаг Telegram.
+
+Сколько ждёт: каждый запрос — до 10 секунд (--timeout), не ответил — ещё одна попытка. Проверка страниц карты (D8)
+идёт не дольше 5 минут (--max-time) и останавливается после 3 «нет ответа» подряд: что не успел — так и пишет.
+Ход работы печатает в stderr строками «· …» — видно, даже когда вывод идёт в файл. Кодировку UTF-8 и вывод без
+задержки включает сам: PYTHONIOENCODING и python -u не нужны.
 
 Нужен только Python 3.10+, без сторонних библиотек. Работает в Windows, macOS и Linux.
 """
@@ -37,8 +43,9 @@ import urllib.robotparser
 from html import unescape
 from urllib.parse import urlsplit
 
-if hasattr(sys.stdout, "reconfigure"):  # консоль Windows по умолчанию не печатает ✓ и ═
-    sys.stdout.reconfigure(encoding="utf-8", errors="replace")
+for _stream in (sys.stdout, sys.stderr):  # консоль Windows по умолчанию не печатает ✓ и ═; построчно — прогресс виден
+    if hasattr(_stream, "reconfigure"):
+        _stream.reconfigure(encoding="utf-8", errors="replace", line_buffering=True)
 
 UA = "beseo-check/1.0"
 AI_SEARCH_BOTS = ("OAI-SearchBot", "PerplexityBot", "Claude-SearchBot")
@@ -51,6 +58,14 @@ SHOW_MAX = 10  # сколько адресов показывать в одно�
 
 totals = {"✓": 0, "!": 0, "✗": 0}
 SHORT = False
+TIMEOUT = 10.0  # секунд на один запрос (--timeout)
+MAX_TIME = 300.0  # секунд на проверку страниц карты одного домена (--max-time)
+MAX_BODY = 5_000_000  # больше страницы не читаем
+
+
+def progress(text: str) -> None:
+    """Ход работы — в stderr, чтобы не мешать отчёту."""
+    print(f"· {text}", file=sys.stderr)
 
 
 class _NoRedirect(urllib.request.HTTPRedirectHandler):
@@ -61,15 +76,15 @@ class _NoRedirect(urllib.request.HTTPRedirectHandler):
 _open = urllib.request.build_opener(_NoRedirect).open
 
 
-def fetch(url: str, method: str = "GET", tries: int = 3) -> tuple[int, dict, str]:
+def fetch(url: str, method: str = "GET", tries: int = 2) -> tuple[int, dict, str]:
     """Возвращает (код, заголовки, тело). Код 0 — нет ответа (сеть, TLS, таймаут); тогда тело — текст ошибки."""
     err = ""
     for attempt in range(tries):
         time.sleep(0.3 if attempt == 0 else 2.0 * attempt)  # бережно к своему же серверу
         req = urllib.request.Request(url, method=method, headers={"User-Agent": UA})
         try:
-            with _open(req, timeout=25) as r:
-                body = r.read().decode("utf-8", "replace") if method != "HEAD" else ""
+            with _open(req, timeout=TIMEOUT) as r:
+                body = r.read(MAX_BODY).decode("utf-8", "replace") if method != "HEAD" else ""
                 return r.status, {k.lower(): v for k, v in r.headers.items()}, body
         except urllib.error.HTTPError as e:
             return e.code, {k.lower(): v for k, v in (e.headers or {}).items()}, ""
@@ -161,6 +176,7 @@ def is_preview(url: str, own_hosts: set[str]) -> bool:
 
 def site_checks(d: str, indexnow_key: str | None, max_pages: int, own_hosts: set[str], pages: dict) -> None:
     print(f"\n{d}")
+    progress(f"{d}: главная, переадресации, robots.txt, карта сайта")
     home = f"https://{d}/"
 
     # D1, D2, D3 — robots.txt
@@ -252,11 +268,28 @@ def site_checks(d: str, indexnow_key: str | None, max_pages: int, own_hosts: set
 
     # D8 — каждая страница карты отвечает 200 без перехода
     broken = []
-    for u in urls[:max_pages]:
+    todo = urls[:max_pages]
+    started, silent, done = time.monotonic(), 0, 0
+    if todo:
+        progress(f"{d}: страницы карты — {len(todo)} шт., до {int(MAX_TIME)} с")
+    for u in todo:
+        if time.monotonic() - started > MAX_TIME:
+            mark("!", "D8", f"проверено {done} из {len(todo)} страниц за {int(MAX_TIME)} с, остальные не успел — "
+                            "запусти с --max-time 600 или --max-pages 50")
+            break
+        if silent >= 3:
+            mark("!", "D8", f"3 страницы подряд без ответа — проверку карты остановил на {done} из {len(todo)}: "
+                            "сайт не отвечает или режет частые запросы, перепроверь позже")
+            break
+        done += 1
+        if done % 20 == 0:
+            progress(f"{d}: страницы карты {done}/{len(todo)}")
         code, hdrs, html = fetch(u)
         if code == 0:
+            silent += 1
             mark("!", "D8", f"{u} → нет ответа ({html[:60]}) — сеть или таймаут, перепроверь позже")
             continue
+        silent = 0
         if code != 200:
             broken.append(f"{u} → {code} {hdrs.get('location', '')}".rstrip())
             continue
@@ -264,7 +297,7 @@ def site_checks(d: str, indexnow_key: str | None, max_pages: int, own_hosts: set
         pages[u]["x_robots"] = hdrs.get("x-robots-tag", "")
     if broken:
         mark("✗", "D8", "в карте не 200: " + short_list(broken))
-    elif urls:
+    elif urls and done == len(todo):
         mark("✓", "D8", f"все {min(len(urls), max_pages)} адресов карты отвечают 200 без перехода")
 
     # L1 — ключ IndexNow
@@ -1017,12 +1050,13 @@ def miniapp_host(host: str) -> None:
 # ─── запуск ──────────────────────────────────────────────────────────────────
 
 def main() -> int:
-    global SHORT
+    global SHORT, TIMEOUT, MAX_TIME
     ap = argparse.ArgumentParser(
         prog="check_site.py",
         description="BeSEO: живая проверка SEO сайта и карточек Telegram, а до выкладки — по коду (--local). Только чтение. "
                     "Строки помечены ID пунктов чек-листа knowledge/checklist/INDEX.md.",
-        epilog="Код выхода: 0 — нет ✗, 1 — есть ✗, 2 — не указан ни домен, ни --local, ни флаг Telegram.",
+        epilog="Код выхода: 0 — нет ✗, 1 — есть ✗ (находки, а не поломка скрипта), 2 — не указан ни домен, ни --local, "
+               "ни флаг Telegram.",
     )
     ap.add_argument("domains", nargs="*", help="домены без https://, например example.com example.ru")
     ap.add_argument("--local", metavar="PATH",
@@ -1031,11 +1065,16 @@ def main() -> int:
     ap.add_argument("--indexnow-key", metavar="KEY", help="проверить файл ключа IndexNow /KEY.txt (пункт L1)")
     ap.add_argument("--max-pages", type=int, default=200, metavar="N",
                     help="сколько страниц карты проверять (по умолчанию 200)")
+    ap.add_argument("--timeout", type=float, default=TIMEOUT, metavar="СЕК",
+                    help=f"сколько ждать один ответ (по умолчанию {int(TIMEOUT)})")
+    ap.add_argument("--max-time", type=float, default=MAX_TIME, metavar="СЕК",
+                    help=f"предел на проверку страниц карты одного домена (по умолчанию {int(MAX_TIME)})")
     ap.add_argument("--tg-bot", metavar="USERNAME", help="бот: имя и короткое описание на t.me (TG1, TG3)")
     ap.add_argument("--tg-channel", metavar="NAME", help="канал: публичная лента t.me/s/NAME (TG5)")
     ap.add_argument("--miniapp-host", metavar="HOST", help="хост Mini App: заголовок X-Robots-Tag: noindex (TG7)")
     args = ap.parse_args()
     SHORT = args.short
+    TIMEOUT, MAX_TIME = max(1.0, args.timeout), max(10.0, args.max_time)
 
     domains = [a.replace("https://", "").replace("http://", "").strip("/") for a in args.domains]
     if not domains and not args.local and not (args.tg_bot or args.tg_channel or args.miniapp_host):
@@ -1055,6 +1094,7 @@ def main() -> int:
         pages: dict[str, dict] = {}
         for d in domains:
             site_checks(d, args.indexnow_key, max(1, args.max_pages), own_hosts, pages)
+        progress(f"разбираю страницы: {len(pages)}")
         page_checks(pages, own_hosts)
 
     if args.tg_bot or args.tg_channel or args.miniapp_host:
@@ -1067,6 +1107,8 @@ def main() -> int:
             miniapp_host(args.miniapp_host)
 
     print(f"\nитог: ✓ {totals['✓']}   ! {totals['!']}   ✗ {totals['✗']}   (пункты — knowledge/checklist/INDEX.md)")
+    if totals["✗"]:
+        print("код выхода 1: нашлись ✗ — это находки, а не поломка скрипта")
     return 1 if totals["✗"] else 0
 
 

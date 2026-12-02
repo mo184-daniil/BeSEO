@@ -32,6 +32,7 @@ Scripts — Python 3.10+, no dependencies.
 | Say | What happens |
 |---|---|
 | `/beseo` or "check my SEO and help with promotion" | The whole path in order, with a stop before changes |
+| "tech audit and plan" or "quick SEO check" | Only the technical part and only what matters → a plan; content, measurement and promotion later |
 | "continue BeSEO" | Picks up where it stopped, using `.beseo/state.md` |
 | `/beseo-audit` | Technical audit only; «повтор» ("repeat") — re-check after changes |
 | `/beseo-content` | Intents, pages for real questions, GEO |
@@ -43,7 +44,11 @@ Scripts — Python 3.10+, no dependencies.
 
 In the plugin the commands have a prefix: `/beseo:beseo`, `/beseo:beseo-audit` and so on.
 
-The AI puts its working files into your project's `.beseo/` folder: report, plan, source codes, drafts. Add `.beseo/` to `.gitignore`.
+The AI puts its working files into the `.beseo/` folder at the root of the working copy where it is open (in a git worktree — in the worktree, not in the main copy): report, plan, source codes, drafts. The folder gets a `.gitignore` with a single `*` right away — it stays out of git and the repository itself is not changed. Prefer something else — add `.beseo/` to `.git/info/exclude` (only on your machine) or to the project's `.gitignore`.
+
+If the project already has its own SEO documents (a registry, a promotion plan, a UTM table), the AI finds them first, links to them and doesn't duplicate them. Your own counter (your own code that records UTM and first touch) counts as a counter too — it won't suggest adding Yandex Metrica on top of it.
+
+The `check_site.py` script: each request waits up to 10 seconds, checking the sitemap pages takes at most 5 minutes (`--timeout`, `--max-time`), progress shows right away, and Cyrillic doesn't break on Windows — no need for `PYTHONIOENCODING` or `python -u`. Exit code 1 means "the site has ✗ findings", not a script failure.
 
 ## What's inside
 
