@@ -1,0 +1,100 @@
+# BeSEO
+
+[![Русский](https://img.shields.io/badge/%D0%A0%D1%83%D1%81%D1%81%D0%BA%D0%B8%D0%B9-555555?style=for-the-badge)](README.md) [![English](https://img.shields.io/badge/English-FB5E01?style=for-the-badge)](README.en.md)
+
+SEO, free promotion and measurement for a website, SaaS or Telegram bot — in one kit for your AI assistant. For vibe coders: people who built a product with AI and don't know how to get it found.
+
+The AI goes through six steps with you, in order: technical audit → meaning, intents and visibility in AI answers (GEO) → measurement before launch → promotion plan → launch → weekly review. A report and a plan come first; changes only after your «ок» ("ok").
+
+The kit itself — skills, checklists, templates — is written in Russian and focused on the Russian-speaking web (Yandex, Telegram, RU platforms), with English-language platforms covered too.
+
+## Why
+
+Vibe-coded sites are often invisible to search: an empty page without JavaScript, no sitemap, identical titles, pages closed to AI bots, a link preview pointing to a test address. And promotion turns into "posted everywhere — nobody came" with no idea which channel worked. BeSEO puts checks, platform rules and measurement into one sequence where each step builds on the previous one.
+
+## Installation
+
+**1. Claude Code plugin (easiest)**
+
+```
+/plugin marketplace add mo184-daniil/BeSEO
+/plugin install beseo@beseo
+```
+
+**2. Manually in Claude Code.** Copy four folders into your project's `.claude/` (or into `~/.claude/` for all projects): `agents/`, `skills/`, `knowledge/` and `scripts/`. The `knowledge/` and `scripts/` folders must sit next to `skills/` — the skills refer to them.
+
+**3. Codex, Cursor and others.** Copy `skills/`, `knowledge/` and `scripts/` into the project's `.agents/`, and [AGENTS.md](AGENTS.md) into the project root (or append its contents to your own `AGENTS.md`). The agents in `agents/` work only in Claude Code; without them the skills run in the main conversation.
+
+Scripts — Python 3.10+, no dependencies.
+
+## What to tell the AI
+
+| Say | What happens |
+|---|---|
+| `/beseo` or "check my SEO and help with promotion" | The whole path in order, with a stop before changes |
+| "continue BeSEO" | Picks up where it stopped, using `.beseo/state.md` |
+| `/beseo-audit` | Technical audit only; «повтор» ("repeat") — re-check after changes |
+| `/beseo-content` | Intents, pages for real questions, GEO |
+| `/beseo-measure` | Measurement: website or Telegram bot |
+| `/beseo-promo` | Platforms, your own blog and social media, a 4-week plan, drafts |
+| `/beseo-fix` | Changes according to the agreed plan |
+| `/beseo-launch` | Acceptance check and launch day |
+| `/beseo-weekly` | Weekly review: what to keep, what to drop |
+
+In the plugin the commands have a prefix: `/beseo:beseo`, `/beseo:beseo-audit` and so on.
+
+The AI puts its working files into your project's `.beseo/` folder: report, plan, source codes, drafts. Add `.beseo/` to `.gitignore`.
+
+## What's inside
+
+```
+BeSEO/
+├── AGENTS.md, CLAUDE.md        entry point for the AI
+├── skills/                     main beseo + one per step
+├── agents/                     5 thin Claude Code agents
+├── knowledge/
+│   ├── checklist/              INDEX.md + 18 groups of items (including TG — for a bot)
+│   ├── seo/                    search consoles, GEO and intents, pages from a template
+│   ├── templates/              robots.txt, llms.txt, JSON-LD, meta tags
+│   ├── promo/                  RU and EN platforms, your own blog and social media, leads, templates, rules
+│   ├── measure/                source codes, Telegram bot, AI cost, weekly review
+│   └── tools.md                free tools and other people's kits
+├── scripts/
+│   ├── check_site.py           quick check of a site, channel and bot (before deploy — from the code, --local)
+│   └── indexnow.py             submitting URLs to IndexNow (dry run by default)
+├── .claude-plugin/             plugin and marketplace manifest
+└── SOURCES.md, THIRD_PARTY.md  sources and licenses
+```
+
+| Agent | What it does | Changes files? |
+|---|---|---|
+| `seo-tech-auditor` | Technical audit and re-check | no |
+| `seo-content` | Intents, page copy, GEO | no, drafts |
+| `seo-fixer` | Changes according to the plan after "ok" | yes |
+| `promo-planner` | Platforms, promotion plan, launch | no, drafts |
+| `measure` | Counters, goals, source codes; Telegram bot mode | after "ok" |
+
+## What BeSEO doesn't do
+
+- Doesn't publish posts, register accounts, submit to directories, or touch DNS and search consoles — you do that.
+- Doesn't promise positions in search or in AI answers.
+- Doesn't read `.env` or key files, installs nothing, doesn't use paid services without asking.
+- Doesn't give legal advice. Ad labeling, personal data and other legal matters are in the sister repository [BeRKN](https://github.com/mo184-daniil/BeRKN).
+
+## Ethics
+
+No sock puppets, fake reviews, hidden ads, bots or bought links. On platforms we write "I'm the author". The grey schemes from the videos the kit draws on are listed under "we don't do this": [knowledge/promo/platform-rules.md](knowledge/promo/platform-rules.md).
+
+## Sources and license
+
+Facts checked as of 2 December 2026; what couldn't be confirmed is marked **[не проверено]** (not verified) or **[вторично]** (secondary source). Videos — [SOURCES.md](SOURCES.md), other people's kits and their licenses — [THIRD_PARTY.md](THIRD_PARTY.md). License — MIT ([LICENSE](LICENSE)).
+
+## About the author
+
+Hi! I'm a motion designer and a team lead in performance advertising. I'm not a programmer: I build products with AI agents — just like the people this kit is for.
+
+On my Telegram channel [беЦк](https://t.me/danil_betsk) (in Russian) I share how I build products with AI and post free resources.
+
+[![Telegram: беЦк](https://img.shields.io/badge/Telegram-%D0%B1%D0%B5%D0%A6%D0%BA-26A5E4?logo=telegram&logoColor=white)](https://t.me/danil_betsk)
+
+This kit is one of the steps before launch: security — [BeSecurity](https://github.com/mo184-daniil/BeSecurity), Russian law — [BeRKN](https://github.com/mo184-daniil/BeRKN), SEO and promotion — [BeSEO](https://github.com/mo184-daniil/BeSEO).

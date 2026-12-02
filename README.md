@@ -1,5 +1,7 @@
 # BeSEO
 
+[![Русский](https://img.shields.io/badge/%D0%A0%D1%83%D1%81%D1%81%D0%BA%D0%B8%D0%B9-FB5E01?style=for-the-badge)](README.md) [![English](https://img.shields.io/badge/English-555555?style=for-the-badge)](README.en.md)
+
 SEO, бесплатное продвижение и замер для сайта, SaaS или Telegram-бота — в одном наборе для ИИ-помощника. Для вайбкодеров: тех, кто собрал продукт с нейросетью и не знает, как сделать, чтобы его нашли.
 
 ИИ проходит с тобой шесть шагов по порядку: технический аудит → смысл, интенты и видимость в ответах нейросетей (GEO) → замер до запуска → план продвижения → запуск → еженедельный разбор. Сначала отчёт и план, правки — только после твоего «ок».
@@ -85,3 +87,12 @@ BeSEO/
 
 Факты сверены на 02.12.2026; что не подтвердилось, помечено **[не проверено]** или **[вторично]**. Ролики — [SOURCES.md](SOURCES.md), чужие наборы и их лицензии — [THIRD_PARTY.md](THIRD_PARTY.md). Лицензия — MIT ([LICENSE](LICENSE)).
 
+## Об авторе
+
+Привет! Я моушен-дизайнер, тимлид в performance-рекламе. Не программист: продукты собираю с ИИ-агентами — как и те, для кого этот набор.
+
+В Telegram-канале [беЦк](https://t.me/danil_betsk) рассказываю, как делаю продукты с ИИ, и выкладываю бесплатные материалы.
+
+[![Telegram: беЦк](https://img.shields.io/badge/Telegram-%D0%B1%D0%B5%D0%A6%D0%BA-26A5E4?logo=telegram&logoColor=white)](https://t.me/danil_betsk)
+
+Этот набор — один из шагов перед запуском: защита — [BeSecurity](https://github.com/mo184-daniil/BeSecurity), закон РФ — [BeRKN](https://github.com/mo184-daniil/BeRKN), SEO и продвижение — [BeSEO](https://github.com/mo184-daniil/BeSEO).
