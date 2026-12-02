@@ -1,0 +1,15 @@
+# Рабочие файлы BeSEO, если запускаешь его на самом репозитории
+.beseo/
+
+# Python
+__pycache__/
+*.pyc
+
+# Секреты и локальные настройки
+.env
+.env.*
+.claude/settings.local.json
+
+# Системное
+.DS_Store
+Thumbs.db

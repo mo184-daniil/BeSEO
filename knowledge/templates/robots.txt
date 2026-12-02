@@ -1,0 +1,87 @@
+# robots.txt — шаблон BeSEO, на 02.12.2026
+#
+# Что это: файл в корне сайта (https://example.com/robots.txt), где написано,
+# каким роботам какие адреса можно читать. Это просьба, а не замок:
+# закрытые страницы всё равно прячь за логином.
+#
+# Как пользоваться:
+#   1. Замени example.com на свой домен. У каждого домена свой robots.txt.
+#   2. Поправь служебные пути в Disallow под свой сайт.
+#   3. Строки с «#» — комментарии, роботы их пропускают. Можно оставить.
+#   4. Проверь: python scripts/check_site.py example.com   (пункты D1, D2, D3)
+#
+# Главная ловушка (D4): если у робота есть своя группа User-agent,
+# правила из группы «*» к нему НЕ применяются. Поэтому Disallow
+# служебных путей повторён в каждой группе.
+#
+# На тестовом сервере (и только там) вместо всего файла:
+#   User-agent: *
+#   Disallow: /
+# плюс заголовок X-Robots-Tag: noindex (C5). На боевом сайте «Disallow: /» —
+# катастрофа, check_site.py её ловит.
+
+
+# --- Все поисковики: Googlebot, Bingbot, YandexBot и остальные
+User-agent: *
+Allow: /
+Disallow: /api/
+Disallow: /app/
+Disallow: /dashboard/
+Disallow: /auth/
+# Только для Яндекса: адреса, которые отличаются лишь этими параметрами, —
+# одна и та же страница (метки рекламы и рассылок). Google строку пропускает.
+# С 12.12.2025 то же можно задать в Вебмастере: «Настройка GET-параметров».
+# Выбери одно место, чтобы не путаться (D6).
+Clean-param: utm_source&utm_medium&utm_campaign&utm_content&utm_term&yclid&gclid&fbclid
+
+
+# --- AI-поиск: пускаем явно, иначе сайт не попадёт в ответы (D3)
+# Поиск ChatGPT, Perplexity и поиск Claude.
+User-agent: OAI-SearchBot
+User-agent: PerplexityBot
+User-agent: Claude-SearchBot
+Allow: /
+Disallow: /api/
+Disallow: /app/
+Disallow: /dashboard/
+Disallow: /auth/
+
+
+# --- Боты ОБУЧЕНИЯ моделей (D5). Решаешь ты, агент не выбирает за тебя.
+# GPTBot и ClaudeBot — обучение моделей; на поиск Google и Bing запрет не влияет.
+# Google-Extended — шире: он ограничивает обучение И grounding (ответы с опорой
+# на твой сайт) в генеративных продуктах Google, КРОМЕ Поиска. На Поиск и
+# AI Overviews запрет не влияет, но из ответов приложений Gemini сайт может пропасть.
+# Чтобы запретить — убери «#» в четырёх строках.
+# User-agent: GPTBot
+# User-agent: ClaudeBot
+# User-agent: Google-Extended
+# Disallow: /
+
+
+# --- Яндекс: YandexAdditional (D5). Эти роботы сами сайт не обходят: они
+# ограничивают показ уже проиндексированного текста в ответах YandexGPT и Алисы.
+# Правила группы «*» они не читают. Запрет убирает сайт из AI-ответов
+# Яндекса — для нового сервиса это обычно минус. Решаешь ты.
+# User-agent: YandexAdditional
+# User-agent: YandexAdditionalBot
+# Disallow: /
+
+
+# Помни: ChatGPT-User и Perplexity-User (заходы по прямой просьбе
+# пользователя) могут не слушаться robots.txt. А Cloudflare (AI Crawl Control,
+# Bot Fight Mode) может блокировать ботов до robots.txt — проверь панель (C7).
+
+Sitemap: https://example.com/sitemap.xml
+
+
+# Источники:
+# Google, robots.txt: https://developers.google.com/search/docs/crawling-indexing/robots/create-robots-txt
+# Google, Google-Extended и генеративный ИИ (страница от 24.11.2026): https://developers.google.com/search/docs/fundamentals/gen-ai-controls
+# Яндекс, Clean-param: https://yandex.ru/support/webmaster/robot-workings/clean-param.html
+# Яндекс, роботы и YandexAdditional: https://yandex.ru/support/webmaster/ru/robot-workings/check-yandex-robots
+# Яндекс, настройка GET-параметров: https://yandex.ru/support/webmaster/ru/service/about
+# OpenAI, боты: https://developers.openai.com/api/docs/bots
+# Perplexity, краулеры: https://docs.perplexity.ai/docs/resources/perplexity-crawlers
+# Anthropic, краулеры: https://privacy.claude.com/en/articles/8896518-does-anthropic-crawl-data-from-the-web-and-how-can-site-owners-block-the-crawler
+# Cloudflare, AI Crawl Control: https://developers.cloudflare.com/ai-crawl-control/features/manage-ai-crawlers/

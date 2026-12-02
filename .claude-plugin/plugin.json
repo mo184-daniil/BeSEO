@@ -1,0 +1,12 @@
+{
+  "name": "beseo",
+  "version": "0.1.0",
+  "description": "SEO, бесплатное продвижение и замер для сайта, SaaS или Telegram-бота: технический аудит, смысл и видимость в ответах нейросетей (GEO), замер до запуска, план продвижения, запуск и еженедельный разбор. По-русски, для вайбкодеров.",
+  "author": {
+    "name": "mo184-daniil"
+  },
+  "homepage": "https://github.com/mo184-daniil/BeSEO",
+  "repository": "https://github.com/mo184-daniil/BeSEO",
+  "license": "MIT",
+  "keywords": ["seo", "geo", "promotion", "analytics", "telegram-bot", "yandex", "russian"]
+}
