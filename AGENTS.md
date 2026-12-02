@@ -17,7 +17,7 @@ BeSEO помогает вайбкодеру (не программисту) сд
 | 1 | [beseo-audit](skills/beseo-audit/SKILL.md) | Технический аудит: скрипт, индексация, robots, карта, мета, скорость, разметка, консоли; режим «повтор» | нет |
 | 2 | [beseo-content](skills/beseo-content/SKILL.md) | Интенты, страницы под реальные вопросы, GEO, заголовки | нет (черновики в `.beseo/`) |
 | 3 | [beseo-measure](skills/beseo-measure/SKILL.md) | Замер: сайт (счётчик, цели, UTM) или Telegram-бот (коды `start`, события) | после «ок» |
-| 4 | [beseo-promo](skills/beseo-promo/SKILL.md) | Площадки, свой блог и соцсети, лиды, план на 4 недели, черновики | нет |
+| 4 | [beseo-promo](skills/beseo-promo/SKILL.md) | Площадки по типам под аудиторию и язык (свой контент, блог, сообщества, запуски, каталоги; Рунет — добавкой), лиды, план на 4 недели, черновики | нет |
 | — | [beseo](skills/beseo/SKILL.md) | Общий план → **стоп, ждём «ок»** | — |
 | 4′ | [beseo-fix](skills/beseo-fix/SKILL.md) | Технические и разметочные правки | после «ок» |
 | 5 | [beseo-launch](skills/beseo-launch/SKILL.md) | Приёмка и день запуска | нет |
@@ -33,7 +33,7 @@ BeSEO помогает вайбкодеру (не программисту) сд
 
 - Чек-лист: [knowledge/checklist/INDEX.md](knowledge/checklist/INDEX.md) — одна строка на пункт; открывай только нужные группы.
 - SEO: [knowledge/seo/](knowledge/seo/consoles.md) (консоли, GEO и интенты, страницы из шаблона), шаблоны — [knowledge/templates/](knowledge/templates/meta.md).
-- Продвижение: [knowledge/promo/](knowledge/promo/README.md). Замер: [knowledge/measure/](knowledge/measure/README.md).
+- Продвижение: [knowledge/promo/](knowledge/promo/README.md) — общее для любой страны, по типам; [runet.md](knowledge/promo/runet.md) — только для русскоязычной аудитории. Категории «зарубежные площадки» нет. Замер: [knowledge/measure/](knowledge/measure/README.md).
 - Инструменты и чужие наборы: [knowledge/tools.md](knowledge/tools.md).
 - Скрипты (Python 3.10+, без зависимостей): `python scripts/check_site.py <домен>` и `python scripts/indexnow.py <домен> --key KEY` (`--help` у обоих). Вывод `check_site.py` размечен ID пунктов чек-листа. Сайт ещё не выложен — `python scripts/check_site.py --local <папка проекта>`: проверка по коду, в сеть не ходит.
 

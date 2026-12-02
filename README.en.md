@@ -6,7 +6,9 @@ SEO, free promotion and measurement for a website, SaaS or Telegram bot — in o
 
 The AI goes through six steps with you, in order: technical audit → meaning, intents and visibility in AI answers (GEO) → measurement before launch → promotion plan → launch → weekly review. A report and a plan come first; changes only after your «ок» ("ok").
 
-The kit itself — skills, checklists, templates — is written in Russian and focused on the Russian-speaking web (Yandex, Telegram, RU platforms), with English-language platforms covered too.
+The kit itself — skills, checklists, templates — is written in Russian. SEO covers Google, Bing and Yandex.
+
+Promotion works for any country. Platforms are chosen by your audience and its language, by type: your own videos and posts (Reels, TikTok, YouTube, a Telegram channel, X, Threads, LinkedIn), your own blog, communities and chats (Reddit, Discord, Slack, forums), launches, directories, a free mini-tool, collaborations, referrals, a newsletter. For a Russian-speaking audience there's a separate "Runet" section: vc.ru, Habr, Dzen, VK, MAX, Product Radar and Russian advertising rules.
 
 ## Why
 
@@ -37,7 +39,7 @@ Scripts — Python 3.10+, no dependencies.
 | `/beseo-audit` | Technical audit only; «повтор» ("repeat") — re-check after changes |
 | `/beseo-content` | Intents, pages for real questions, GEO |
 | `/beseo-measure` | Measurement: website or Telegram bot |
-| `/beseo-promo` | Platforms, your own blog and social media, a 4-week plan, drafts |
+| `/beseo-promo` | Platforms for your audience: your own videos and posts, blog, communities, launches, directories, Runet; a 4-week plan, drafts and video scripts |
 | `/beseo-fix` | Changes according to the agreed plan |
 | `/beseo-launch` | Acceptance check and launch day |
 | `/beseo-weekly` | Weekly review: what to keep, what to drop |
@@ -61,7 +63,7 @@ BeSEO/
 │   ├── checklist/              INDEX.md + 18 groups of items (including TG — for a bot)
 │   ├── seo/                    search consoles, GEO and intents, pages from a template
 │   ├── templates/              robots.txt, llms.txt, JSON-LD, meta tags
-│   ├── promo/                  RU and EN platforms, your own blog and social media, leads, templates, rules
+│   ├── promo/                  promotion by type: your own content, blog, communities, launches, directories, more ways; Runet separately; leads, templates, rules
 │   ├── measure/                source codes, Telegram bot, AI cost, weekly review
 │   └── tools.md                free tools and other people's kits
 ├── scripts/

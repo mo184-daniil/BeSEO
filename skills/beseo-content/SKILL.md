@@ -14,7 +14,7 @@ description: Смысл сайта для поиска и нейросетей �
 - Метод и правила: [../../knowledge/seo/geo-and-intents.md](../../knowledge/seo/geo-and-intents.md).
 - Пункты: группа CT — [../../knowledge/checklist/CT-content-geo.md](../../knowledge/checklist/CT-content-geo.md); заголовки — группа E.
 - Страницы из шаблона и мини-инструмент: [../../knowledge/seo/programmatic-seo.md](../../knowledge/seo/programmatic-seo.md).
-- Площадки, которые цитируют нейросети: [../../knowledge/promo/channels-ru.md](../../knowledge/promo/channels-ru.md), раздел 3.
+- Площадки, которые цитируют нейросети: [../../knowledge/promo/blog.md](../../knowledge/promo/blog.md), раздел 7; Рунет — [../../knowledge/promo/runet.md](../../knowledge/promo/runet.md), раздел 6.
 
 ## Шаги
 
