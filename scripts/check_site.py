@@ -219,6 +219,11 @@ def parse(html: str) -> dict:
         "alt": alt,
         "h1": len(re.findall(r"<h1[\s>]", clean, re.I)),
         "words": len(re.sub(r"<[^>]+>", " ", clean).split()),
+        # JSON-LD — только для справки: какие типы разметки есть (H1–H7 проверяет агент)
+        "ld_types": sorted({t for block in re.findall(
+            r"""<script\b[^>]*type\s*=\s*["']?application/ld\+json["']?[^>]*>(.*?)</script\s*>""", html, re.S | re.I)
+            for t in re.findall(r'"@type"\s*:\s*"([\w:/.-]+)"', block)}),
+        "has_ld": bool(re.search(r"""type\s*=\s*["']?application/ld\+json""", html, re.I)),
     }
 
 
@@ -439,6 +444,26 @@ def page_checks(pages: dict, own_hosts: set[str], todo: int) -> None:
         if p["description"]:
             descs.setdefault(p["description"], []).append(u)
 
+    def ukey(url: str, page: dict) -> str:
+        return _path_of(url) if page.get("local") else url.rstrip("/")
+
+    def lang_links(page: dict) -> set[str]:  # языковые версии страницы по hreflang
+        return {ukey(v, page) for v in page["alt"].values()}
+
+    def same_text(index: dict, val: str, u: str, p: dict) -> tuple[int, int]:
+        """Сколько других страниц с тем же текстом: (дубли на том же сайте, языковые версии)."""
+        dups = langs = 0
+        for v in index.get(val, []):
+            if v == u:
+                continue
+            q = pages[v]
+            if ukey(v, q) in lang_links(p) or ukey(u, p) in lang_links(q):
+                langs += 1  # ru/en/uk-версии одной страницы — не дубль
+            elif host_of(v) == host_of(u):
+                dups += 1  # дубль считаем только внутри одного сайта
+        return dups, langs
+
+    lang_same_title: list[str] = []
     for u, p in list(pages.items()):
         if p.get("synthetic"):
             continue
@@ -456,16 +481,21 @@ def page_checks(pages: dict, own_hosts: set[str], todo: int) -> None:
         else:
             if is_generic_title(p["title"]):
                 found["E1"].append(("✗", f"{u}: title «{p['title']}» — шаблонный, не говорит, о чём страница"))
-            elif len(titles.get(p["title"], [])) > 1:
-                found["E1"].append(("!", f"{u}: такой же title ещё на {len(titles[p['title']]) - 1} стр."))
+            else:
+                dups, langs = same_text(titles, p["title"], u, p)
+                if dups:
+                    found["E1"].append(("!", f"{u}: такой же title ещё на {dups} стр. этого сайта"))
+                if langs:
+                    lang_same_title.append(u)
             if len(p["title"]) > 60:
                 found["E1"].append(("!", f"{u}: {len(p['title'])} зн. (ориентир, не лимит)"))
         # E2 — description
         if not p["description"]:
             found["E2"].append(("✗", f"{u}: нет description"))
         else:
-            if len(descs.get(p["description"], [])) > 1:
-                found["E2"].append(("!", f"{u}: такое же description ещё на {len(descs[p['description']]) - 1} стр."))
+            dups, _ = same_text(descs, p["description"], u, p)
+            if dups:
+                found["E2"].append(("!", f"{u}: такое же description ещё на {dups} стр. этого сайта"))
             if len(p["description"]) > 160:
                 found["E2"].append(("!", f"{u}: {len(p['description'])} зн. (ориентир, не лимит)"))
         # E3 — canonical на саму себя
@@ -539,6 +569,17 @@ def page_checks(pages: dict, own_hosts: set[str], todo: int) -> None:
                  scope=f"все {real} разобранных стр." if real < todo else "все страницы")
     if local_hreflang:
         mark("·", "F3", "локальный адрес: взаимность hreflang и ответы других языковых адресов проверь на боевом")
+    real_pages = {u: p for u, p in pages.items() if not p.get("synthetic")}
+    if real_pages:
+        no_ld = [u for u, p in real_pages.items() if not p.get("has_ld")]
+        types = sorted({t for p in real_pages.values() for t in p.get("ld_types", [])})
+        mark("·", "H", f"JSON-LD (разметка для поисковика) есть на {len(real_pages) - len(no_ld)} из {len(real_pages)} стр."
+             + (f", типы: {', '.join(types[:8])}" if types else "")
+             + (f"; нет на: {short_list(no_ld)}" if no_ld else "")
+             + " — какая разметка нужна какой странице, смотрит агент по H1–H7")
+    if lang_same_title:
+        mark("·", "E1", f"у языковых версий одинаковый title ({short_list(lang_same_title)}) — это не дубль; "
+                        "title на языке страницы обычно лучше в поиске, если это не решение владельца")
 
 
 def report_found(found: dict, ok_text: dict, skip: tuple = (), quiet: set = frozenset(),
@@ -1144,11 +1185,12 @@ def local_checks(root: str) -> None:
                     found["AC1"].append(("!", f"{route}: h1 — {pr['h1']}"))
 
     if not pages and server[0]:
-        mark("·", "A1", f"страницы собирает сервер ({server[0]}) — по коду их не разобрать. Запусти сайт у себя и "
-                        "проверь: check_site.py http://localhost:<порт>")
+        mark("?", "A1", f"страницы собирает сервер ({server[0]}) — проверка по коду здесь не применима, нули в итоге "
+                        "не значат «чисто». Проверь по запущенному сайту: check_site.py http://localhost:<порт> "
+                        "или по домену")
     elif not pages:
-        mark("·", "A1", "страниц не нашёл (нет app/**/page.*, pages/ и HTML-файлов) — title, description и OG "
-                        "проверь по коду глазами")
+        mark("?", "A1", "страниц не нашёл (нет app/**/page.*, pages/ и HTML-файлов) — нули в итоге не значат «чисто»: "
+                        "title, description и OG проверь по коду глазами или по запущенному сайту")
     else:
         titles: dict[str, list[str]] = {}
         descs: dict[str, list[str]] = {}
@@ -1331,6 +1373,9 @@ def main() -> int:
             print("  Отказ в подключении: сайт по этому адресу не запущен или порт другой — запусти его и повтори.")
         print("  Пункты в скобках по этим адресам не проверены. Повтори позже той же командой; "
               "сайт медленный — добавь --timeout 20.")
+        print("  Опять не ответил, а в браузере сайт открывается — возможно, твоя сеть не достаёт до сервера "
+              "(провайдер, VPN, страна). Запусти с другой машины, скрипту нужен только Python: "
+              "ssh <сервер> 'python3 - <домен> --short' < check_site.py")
     print(f"\nитог: ✓ {totals['✓']}   ! {totals['!']}   ✗ {totals['✗']}   ? {totals['?']} (не проверено){page_line}"
           "   (пункты — knowledge/checklist/INDEX.md)")
     if totals["✗"]:

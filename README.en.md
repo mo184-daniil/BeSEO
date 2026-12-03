@@ -90,7 +90,7 @@ BeSEO/
 
 ## Ethics
 
-No sock puppets, fake reviews, hidden ads, bots or bought links. On platforms we write "I'm the author". The grey schemes from the videos the kit draws on are listed under "we don't do this": [knowledge/promo/platform-rules.md](knowledge/promo/platform-rules.md).
+No sock puppets, fake reviews, hidden ads, bots or bought links. On platforms we write "I'm the author" or "I'm on the [product] team". The grey schemes from the videos the kit draws on are listed under "we don't do this": [knowledge/promo/platform-rules.md](knowledge/promo/platform-rules.md).
 
 ## Sources and license
 
