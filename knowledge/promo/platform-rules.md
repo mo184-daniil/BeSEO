@@ -2,7 +2,7 @@
 
 > Как раскрывать связь с продуктом, правила площадок против самопиара, почему мы не используем серые схемы и что делать вместо них. На 03.12.2026.
 > Сначала общее для всех стран, потом — раздел для тех, у кого аудитория в России (раздел 2).
-> **Юридическая часть** (что считается рекламой, маркировка, штрафы, персональные данные) живёт в соседнем репозитории BeRKN: `https://github.com/mo184-daniil/BeRKN`. Ниже — только то, что нужно, чтобы случайно не написать скрытую рекламу. Это не юридическая консультация.
+> **Юридическая часть для аудитории в России** (что считается рекламой, маркировка, штрафы, персональные данные) живёт в соседнем репозитории BeRKN: `https://github.com/mo184-daniil/BeRKN`; для ЕС и Великобритании про согласие на счётчик — [../measure/README.md](../measure/README.md), раздел 3. Ниже — только то, что нужно, чтобы случайно не написать скрытую рекламу. Это не юридическая консультация.
 
 ## 1. Раскрытие связи — общее для всех стран
 
@@ -13,7 +13,7 @@
 - **Отзывы — только настоящие.** Купленные, выдуманные, отзывы «только при условии, что хороший», нераскрытые отзывы сотрудников и удаление плохих отзывов запрещены в США, ЕС и Великобритании:
   - **США.** Правило FTC об отзывах (16 CFR Part 465, с 21.10.2024) запрещает фейковые и купленные отзывы, отзывы с условием «только положительный», нераскрытые отзывы сотрудников, «независимые» обзорные сайты своего продукта и покупку ботов-подписчиков. Штраф — до $53 088 за нарушение (уровень 2025 года; индексацию на 2026 год отменили). Раскрытие связи — FTC Endorsement Guides.
   - **ЕС.** С 28.05.2022 (Директива 2019/2161) в чёрный список недобросовестных практик попали выдуманные отзывы и рекомендации, заказ таких отзывов и выдача отзывов за настоящие без проверки.
-  - **Великобритания.** С 06.04.2025 закон DMCC запрещает фейковые отзывы и скрытые отзывы за вознаграждение, положительные и отрицательные. Требования CMA — в руководстве CMA208.
+  - **Великобритания.** С 06.04.2025 закон DMCC (Приложение 20, п. 13) запрещает фейковые отзывы и отзывы со скрытым вознаграждением — любые, закон не делит их на положительные и отрицательные. Требования CMA — в руководстве CMA208.
 - **«Независимый» топ сервисов, где ты первый и не говоришь, что это твоё** — скрытая реклама почти в любой стране.
 
 Для аудитории в России добавляются маркировка рекламы и запрет рекламы в Instagram (раздел 2).
@@ -87,7 +87,7 @@
 
 - FTC: правило об отзывах https://www.ftc.gov/business-guidance/resources/consumer-reviews-testimonials-rule-questions-answers · Endorsement Guides https://www.ftc.gov/business-guidance/resources/ftcs-endorsement-guides-what-people-are-asking · размер штрафа https://www.law.cornell.edu/cfr/text/16/1.98 · отмена индексации на 2026 https://sanctionsnews.bakermckenzie.com/us-inflation-adjustment-for-federal-civil-monetary-penalties-nixed-for-2026
 - ЕС, директива о недобросовестных практиках и Директива 2019/2161: https://commission.europa.eu/law/law-topic/consumer-protection-law/unfair-commercial-practices-law/unfair-commercial-practices-directive_en · https://eur-lex.europa.eu/summary/EN/legissum:l32011
-- Великобритания, закон DMCC и руководство CMA208 (04.04.2025): https://www.gov.uk/government/publications/fake-reviews-cma208 · https://www.gov.uk/cma-cases/online-consumer-reviews
+- Великобритания, закон DMCC 2024, Приложение 20: https://www.legislation.gov.uk/ukpga/2024/13/schedule/20 · руководство CMA208 (04.04.2025): https://www.gov.uk/government/publications/fake-reviews-cma208 · https://www.gov.uk/cma-cases/online-consumer-reviews
 - Письмо ФАС от 09.04.2025 № АК/32908/25 (свой сайт): https://www.consultant.ru/document/cons_doc_LAW_503349/
 - Самореклама в ОРД: https://yandex.ru/support/adfox/ru/labeling/self-promotion
 - Каналы от 10 тыс.: https://ppc.world/articles/obyazatelnaya-registraciya-blogerov-v-reestre-rkn-10-glavnyh-voprosov-yuristam/amp/ · https://www.consultant.ru/legalnews/27463/

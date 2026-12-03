@@ -37,7 +37,16 @@
 
 Plausible в бесплатный минимум не входит: облако платное (пробный период 30 дней), бесплатен только Community Edition на своём сервере (лицензия AGPL).
 
-Счётчики, которые ставят cookie, требуют баннер согласия и упоминания в политике конфиденциальности. Счётчик грузится только после согласия. Как это сделать по закону — BeRKN.
+**Согласие на счётчик — по аудитории, а не по стране автора.** Это не юридическая консультация.
+
+| Аудитория | Что нужно |
+|---|---|
+| Россия | Баннер согласия, счётчик в политике конфиденциальности, для GA4 — ещё трансграничная передача. Как сделать — BeRKN (`https://github.com/mo184-daniil/BeRKN`) |
+| ЕС | Счётчик, который ставит cookie или читает данные с устройства не для работы самого сайта, грузится только после согласия: директива ePrivacy, ст. 5(3), согласие — по правилам GDPR. Счётчик без cookie и без личных данных (свой, Plausible, Umami) обычно обходится без баннера, но надзор отдельных стран строже — **[спорно]**. Счётчик всё равно упомяни в политике |
+| Великобритания | То же по PECR. С 2025–2026 года закон DUAA разрешает cookie для статистики сайта (чтобы его улучшать, не для рекламы) без согласия, если человеку сказали об этом и дали отказаться — **[вторично, дата начала по источникам расходится]** |
+| Другие страны | Проверь местные правила |
+
+Смешанная аудитория — делай по самому строгому из её правил.
 
 ## 4. Правила, которые нельзя нарушать
 
@@ -59,12 +68,45 @@ Plausible в бесплатный минимум не входит: облако
 ## 6. Что сделать за вечер
 
 1. Записать цель запуска и четыре шага воронки в `.beseo/plan.md` (ME1).
-2. Ты создаёшь счётчик (Метрика или Umami) — агент вставляет код через проверку согласия (ME2).
+2. Ты создаёшь счётчик (Метрика или Umami) — агент вставляет код; нужно согласие для твоей аудитории (раздел 3) — через проверку согласия (ME2, ME8).
 3. Агент ставит цели на подтверждённый успех и оплату по вебхуку (ME3).
 4. Агент делает таблицу кодов источников под план продвижения (ME4, [source-codes.md](source-codes.md)).
 5. Ты включаешь UptimeRobot или Better Stack и, по желанию, Sentry (ME6).
 6. Есть нейросеть — агент считает цену одного действия ([ai-cost.md](ai-cost.md), ME7).
 7. Проверка: открой сайт по ссылке с меткой, пройди регистрацию — визит и цель видны в отчёте.
+
+## 7. Свой счётчик в базе сайта: недельный запрос
+
+Счётчик свой (визиты с `utm_source` и источник первого касания у пользователя пишет код проекта) — выгрузки из кабинета нет, есть запрос к своей базе. Пример (SQLite или PostgreSQL). Таблицы и колонки у тебя свои — агент подставит:
+
+```sql
+-- по каждому источнику: визиты недели → регистрации недели → первая польза → оплата (по первому касанию)
+WITH v AS (
+  SELECT COALESCE(utm_source, '(без метки)') AS code, COUNT(DISTINCT visitor_id) AS visits
+  FROM visits
+  WHERE ts >= :week_start AND ts < :week_end
+  GROUP BY 1
+), r AS (
+  SELECT COALESCE(u.first_source, '(без метки)') AS code,
+         COUNT(DISTINCT u.id)       AS signups,
+         COUNT(DISTINCT fv.user_id) AS first_value,
+         COUNT(DISTINCT p.user_id)  AS paid
+  FROM users u
+  LEFT JOIN events fv ON fv.user_id = u.id AND fv.event = 'first_value'
+  LEFT JOIN payments p ON p.user_id = u.id AND p.status = 'paid'
+  WHERE u.created_at >= :week_start AND u.created_at < :week_end
+  GROUP BY 1
+)
+SELECT v.code, v.visits, COALESCE(r.signups, 0) AS signups,
+       COALESCE(r.first_value, 0) AS first_value, COALESCE(r.paid, 0) AS paid
+FROM v LEFT JOIN r ON r.code = v.code
+ORDER BY v.visits DESC;
+```
+
+- Источник регистрации — **первое касание** (`first_source`), записанное при первом визите или регистрации, а не последний визит.
+- Оплата — по записи «оплачено» из вебхука платёжки, а не по странице «спасибо» (раздел 4).
+- Регистрации этой недели, которым ещё рано платить, — «ждут», а не «не купили».
+- Источник без визитов в окне (пришли по старой ссылке) в этот запрос не попадёт — это нормально для недельного взгляда.
 
 ## Источники
 
@@ -77,4 +119,6 @@ Plausible в бесплатный минимум не входит: облако
 - UptimeRobot, цены: https://uptimerobot.com/pricing/
 - Better Stack, цены: https://betterstack.com/pricing
 - GA4 в России (трансграничная передача): https://vc.ru/marketing/2153541-zapret-na-google-analytics-v-rossii
+- ЕС, директива ePrivacy 2002/58/EC, ст. 5(3) (запись и чтение данных на устройстве — только с согласием): https://eur-lex.europa.eu/legal-content/EN/ALL/?uri=CELEX:32002L0058
+- Великобритания, ICO, руководство по cookie и похожим технологиям (PECR и исключения закона DUAA): https://ico.org.uk/for-organisations/direct-marketing-and-privacy-and-electronic-communications/guidance-on-the-use-of-storage-and-access-technologies/ · обзор исключений: https://www.cliffordchance.com/insights/resources/blogs/talking-tech/en/articles/2025/09/uk-ico-s-updated-guidance-for-new-exceptions-to-cookie-consents-.html
 - Правила «цель на подтверждённый успех», «незакрытая когорта ждёт», «считать скриптом» — по скиллам marketingskills `analytics`, `conversion-tracking` (MIT), см. [../../THIRD_PARTY.md](../../THIRD_PARTY.md)

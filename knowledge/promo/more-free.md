@@ -106,9 +106,9 @@
 
 | Сервис | Бесплатно | Что важно |
 |---|---|---|
-| **HARO** (helpareporter.com) | Ежедневная рассылка запросов | В апреле 2025 HARO купил Featured; рассылка возобновилась 22.04.2025, ответы проверяют на ИИ **[вторично]** |
-| **Featured** | Тариф «Free forever» с дневным лимитом, примерно 2–3 ответа в неделю | Lite — от $29 в месяц при оплате за год |
-| **Qwoted** | 2 ответа в месяц, с задержкой 2 часа | Pro — $149,99 в месяц |
+| **HARO** (helpareporter.com) | Ежедневная рассылка запросов | В апреле 2025 HARO купил Featured; ответы проверяют на ИИ-текст. Рассылка возобновилась 22.04.2025 **[вторично]** |
+| **Featured** | Тариф Free («Free forever») с небольшим дневным лимитом, число не указано | Lite — $29 в месяц при оплате за год ($39 помесячно) |
+| **Qwoted** | 2 ответа в месяц, с задержкой 2 часа | Pro — $149,99 в месяц или $1 188 в год |
 | **SourceBottle** | Профиль эксперта и запросы открыты всем | В основном австралийские издания |
 
 - **Правило:** отвечай только на запросы по своей теме, от себя и с настоящими цифрами. За нерелевантные ответы банят (со слов владельца HARO **[вторично]**).
@@ -121,13 +121,13 @@
 | Витрина | Условия | Цена |
 |---|---|---|
 | **Chrome Web Store** | Одна понятная цель расширения, политика конфиденциальности, если работаешь с данными; без дублей и без повтора ключевого слова больше 5 раз | Разовый регистрационный сбор (по старым данным — $5 **[вторично]**) |
-| **Slack Marketplace** | Минимум 10 активных рабочих пространств и 20 активных пользователей в месяц; политика конфиденциальности; поддержка с ответом за 2 рабочих дня; проверка командой Slack. Нельзя обучать LLM на данных Slack и выкладывать «только MCP-сервер» | Плата за размещение не указана |
+| **Slack Marketplace** | Не принимают приложения, у которых одновременно меньше 10 активных рабочих пространств (за 28 дней) и меньше 20 активных пользователей в месяц; политика конфиденциальности; поддержка с ответом за 2 рабочих дня; проверка командой Slack. Нельзя обучать LLM на данных Slack и выкладывать «только MCP-сервер» | Плата за размещение не указана |
 | **Zapier** | Продукт уже публичный, постоянный тестовый аккаунт для Zapier, интерфейс на английском, админ с почтой на домене продукта. Первые 90 дней — статус beta | Бесплатно |
 | **Notion Marketplace** | Бесплатные шаблоны — после проверки Notion. Продавать — после одобрения (очередь может занять несколько месяцев) и со Stripe | Комиссия 8% + 40¢ с продаж |
 | **Figma Community** | Плагины — из десктопного приложения, двухфакторная защита, проверка каждого плагина. Продавать — только одобренные авторы со Stripe | Бесплатно публиковать |
-| **Приложения в ChatGPT** (chatgpt.com/apps) | Приём открыт с 17.12.2025. Подаёт проверенный человек или организация, с политикой конфиденциальности. В приложении нельзя рекламу, тарифы подписки и предложение апгрейда; продавать можно только физические товары через свой сайт; демо и пробные версии не принимают | Бесплатно |
+| **Плагины в ChatGPT** (раньше — приложения) | Приём открыт с 17.12.2025; с 09.07.2026 каталог называется Plugin Directory, правила — Plugin guidelines. Подаёт проверенный человек или организация, с политикой конфиденциальности. В плагине нельзя рекламу, показ тарифов подписки, оформление подписки и предложение апгрейда; продавать можно только физические товары через свой сайт; демо и пробные версии не принимают | Бесплатно |
 
-- **GPT Store — не трать время.** Личные аккаунты ChatGPT не могут публиковать новые GPT, пользовательские GPT отключают 11.12.2026 (справка OpenAI на 03.12.2026).
+- **GPT Store — не трать время.** Личные аккаунты ChatGPT (Free, Go, Plus, Pro) не могут создавать и публиковать новые GPT, пользовательские GPT отключают 11.12.2026 (справка OpenAI на 03.12.2026).
 - Карточку пиши так же, как для каталогов ([directories.md](directories.md), раздел 2).
 
 ## 9. Ответы на вопросы
@@ -164,10 +164,10 @@
 - Lemon Squeezy: https://docs.lemonsqueezy.com/help/affiliates · https://www.lemonsqueezy.com/blog/saying-goodbye-to-lemon-squeezy
 - Substack: https://substack.com/going-paid · https://on.substack.com/p/recommendations · https://on.substack.com/p/substacks-recommendations-network · beehiiv: https://www.beehiiv.com/pricing · https://www.beehiiv.com/support/article/14492963616279 · Kit: https://kit.com/pricing · https://help.kit.com/en/articles/16627071-the-kit-free-plan · Buttondown: https://buttondown.com/pricing
 - PodMatch: https://www.podmatch.com/pricing
-- HARO: https://www.helpareporter.com/ · https://www.buzzstream.com/blog/haro-is-back-podcast/ · Featured: https://featured.com/pricing · Qwoted: https://www.qwoted.com/pricing/ · SourceBottle: https://www.sourcebottle.com/
+- HARO: https://www.helpareporter.com/about · https://www.buzzstream.com/blog/haro-is-back-podcast/ (вторично) · Featured: https://featured.com/pricing · Qwoted: https://www.qwoted.com/pricing/ · SourceBottle: https://www.sourcebottle.com/
 - Chrome Web Store: https://developer.chrome.com/docs/webstore/register · https://developer.chrome.com/docs/webstore/program-policies/policies · https://blog.chromium.org/2020/03/new-developer-dashboard-and.html
 - Slack: https://docs.slack.dev/slack-marketplace/slack-marketplace-app-guidelines-and-requirements · Zapier: https://docs.zapier.com/platform/publish/public-integration · https://docs.zapier.com/platform/publish/integration-publishing-requirements · Notion: https://www.notion.com/help/selling-on-marketplace · Figma: https://help.figma.com/hc/en-us/articles/360042293394-Publish-files-to-the-Community
-- ChatGPT: https://openai.com/index/developers-can-now-submit-apps-to-chatgpt/ · https://developers.openai.com/apps-sdk/app-submission-guidelines · GPT: https://help.openai.com/en/articles/8798878-building-and-publishing-a-gpt · https://help.openai.com/en/articles/20001519
+- ChatGPT: https://openai.com/index/developers-can-now-submit-apps-to-chatgpt/ · https://developers.openai.com/apps-sdk/app-submission-guidelines · https://help.openai.com/en/articles/6825453-chatgpt-app-features · GPT: https://help.openai.com/en/articles/8798878-building-and-publishing-a-gpt · https://help.openai.com/en/articles/20001519
 - Stack Overflow, самопромо: https://stackoverflowteams.com/help/promotion
 - Plausible (22.06.2022): https://plausible.io/blog/open-source-saas
 - Google о сравнениях и обзорах: https://developers.google.com/search/docs/specialty/ecommerce/write-high-quality-reviews

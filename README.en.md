@@ -50,7 +50,7 @@ The AI puts its working files into the `.beseo/` folder at the root of the worki
 
 If the project already has its own SEO documents (a registry, a promotion plan, a UTM table), the AI finds them first, links to them and doesn't duplicate them. Your own counter (your own code that records UTM and first touch) counts as a counter too — it won't suggest adding Yandex Metrica on top of it.
 
-The `check_site.py` script: each request waits up to 10 seconds, checking the sitemap pages takes at most 5 minutes (`--timeout`, `--max-time`), progress shows right away, and Cyrillic doesn't break on Windows — no need for `PYTHONIOENCODING` or `python -u`. Exit code 1 means "the site has ✗ findings", not a script failure.
+The `check_site.py` script: each request waits up to 10 seconds, checking the sitemap pages takes at most 5 minutes (`--timeout`, `--max-time`), progress shows right away, and Cyrillic doesn't break on Windows — no need for `PYTHONIOENCODING` or `python -u`. Exit code 1 means "the site has ✗ findings", not a script failure. An address that didn't answer is shown as "?" (not checked) and listed in the "сеть" (network) block at the end, not as a site error. Site running on your machine — `check_site.py http://localhost:8000` (production-only checks are skipped with a note); not running yet — `check_site.py --local <folder>`, from the code.
 
 ## What's inside
 
@@ -67,7 +67,7 @@ BeSEO/
 │   ├── measure/                source codes, Telegram bot, AI cost, weekly review
 │   └── tools.md                free tools and other people's kits
 ├── scripts/
-│   ├── check_site.py           quick check of a site, channel and bot (before deploy — from the code, --local)
+│   ├── check_site.py           quick check of a site, channel and bot (before deploy — http://localhost:<port> or from the code, --local)
 │   └── indexnow.py             submitting URLs to IndexNow (dry run by default)
 ├── .claude-plugin/             plugin and marketplace manifest
 └── SOURCES.md, THIRD_PARTY.md  sources and licenses
@@ -86,7 +86,7 @@ BeSEO/
 - Doesn't publish posts, register accounts, submit to directories, or touch DNS and search consoles — you do that.
 - Doesn't promise positions in search or in AI answers.
 - Doesn't read `.env` or key files, installs nothing, doesn't use paid services without asking.
-- Doesn't give legal advice. Ad labeling, personal data and other legal matters are in the sister repository [BeRKN](https://github.com/mo184-daniil/BeRKN).
+- Doesn't give legal advice. Audience in Russia — ad labeling, personal data and other legal matters are in the sister repository [BeRKN](https://github.com/mo184-daniil/BeRKN). EU and UK — a short note on consent for analytics in [knowledge/measure/README.md](knowledge/measure/README.md), section 3 (in Russian). Other countries — check local rules.
 
 ## Ethics
 

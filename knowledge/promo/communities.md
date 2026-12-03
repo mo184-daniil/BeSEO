@@ -15,7 +15,7 @@
 7. **В личку — только если человек сам попросил.** Холодные сообщения незнакомым — бан почти везде.
 8. **Один аккаунт под своим именем.** Второй аккаунт «для поддержки» — бан всех аккаунтов ([platform-rules.md](platform-rules.md), раздел 4).
 9. **Пиши сам.** Часть сообществ запрещает ИИ-тексты (Stack Overflow, Hacker News, часть сабреддитов), остальные узнают «ИИ-тон» сразу.
-10. **Ссылка — с кодом источника** (`community_<название>`), чтобы видеть, откуда пришли люди ([../measure/source-codes.md](../measure/source-codes.md)).
+10. **Ссылка — с кодом источника** (`<площадка>_<сообщество>_<неделя>`, например `reddit_sideproject_w50`), чтобы видеть, откуда пришли люди ([../measure/source-codes.md](../measure/source-codes.md)).
 
 **Сколько в день.** Подтверждённых лимитов мало: Stack Overflow — новичку один ответ раз в 30 минут **[вторично]**; форумы на Discourse — новичку 3 темы и 10 ответов; Telegram — медленный режим, если его включил админ. **Ориентир:** 20–30 минут в день, 3–5 полезных ответов, упоминание продукта — не чаще раза в неделю на одно сообщество.
 
@@ -78,7 +78,7 @@ Reddit с сентября 2025 года не показывает число у
   - серийный контент — не чаще раза в 2 недели;
   - перед коммерческим постом спросить разрешения;
   - без розыгрышей и «подпишитесь на обновления».
-- **Личка незнакомым почти не дойдёт:** в феврале 2026 Discord объявил, что сообщения от незнакомых уходят в отдельную папку запросов (раскатили ли для всех — неясно).
+- **Личка незнакомым — плохая идея:** многие серверы банят за непрошеные личные сообщения. С 09.2026 у подростков и у аккаунтов, чей возраст не определён, сообщения не от друзей уходят в отдельную папку запросов; у взрослых ничего не меняется (пост Discord от 22.09.2026).
 - **Как искать серверы:**
   - встроенный поиск Server Discovery — серверы от 1 000 участников и старше 8 недель **[вторично]**;
   - Disboard — сторонний каталог с поиском по тегам;
@@ -100,7 +100,7 @@ Reddit с сентября 2025 года не показывает число у
   - после жалоб аккаунт ограничат на несколько дней, за повтор — дольше, вплоть до запрета писать незнакомцам; обжаловать — через @SpamBot.
 - **Антиспам в группах:** админ может включить агрессивный антиспам — бот Telegram удаляет сообщения сам, бывают ложные срабатывания. Многие чаты удаляют ссылки от новичков ботами **[не проверено]**.
 - **Медленный режим:** одно сообщение за интервал, который выбрал админ.
-- **Как искать:** глобальный поиск Telegram по названию; поиск по постам публичных каналов (с 31.07.2025: у Premium без ограничений, у бесплатных — ограниченное число запросов); сторонний каталог TGStat с фильтром по стране и языку (сайт не пускает роботов, открывай сам).
+- **Как искать:** глобальный поиск Telegram по названию; поиск по постам публичных каналов (с 31.07.2025; функция Premium: дневная квота бесплатных запросов, дальше — за Stars); сторонний каталог TGStat с фильтром по стране и языку (сайт не пускает роботов, открывай сам).
 - **Как писать:** прочитай закреп; продукт — только в ответ на вопрос и со словами «это мой бот»; если реклама запрещена — письмо админу ([templates.md](templates.md), раздел 4, вариант В).
 - **Рунет:** русскоязычные чаты, доступ к Telegram в России и реклама в нём — [runet.md](runet.md), разделы 2.8 и 4.
 
@@ -145,12 +145,12 @@ Reddit с сентября 2025 года не показывает число у
 ## Источники
 
 - Reddit: правила https://redditinc.com/policies/reddit-rules · «Keeping Reddit real» (06.07.2026) https://redditinc.com/news/how-were-keeping-reddit-real-and-safe-in-the-ai-era · 2 млн фейковых голосов https://www.socialmediatoday.com/news/reddit-reports-more-than-23-million-daily-spam-views/824541 · Brand Affiliate https://support.reddithelp.com/hc/en-us/articles/23972085214484-What-s-a-brand-affiliate-tag · 9:1 — r/modnews «State of Spam» (16.05.2017) https://www.reddit.com/r/modnews/ · агрегаторы https://thehiveindex.com · https://saascity.io
-- Discord: правила (с 29.09.2025) https://discord.com/guidelines · правила сервера, гайд для модераторов (15.03.2024) https://discord.com/moderation/1500000176081-203-developing-server-rules · сообщения от незнакомых (09.02.2026) https://discord.com/press-releases/discord-launches-teen-by-default-settings-globally · Reactiflux https://www.reactiflux.com/promotion · Server Discovery (вторично) https://support.discord.com/hc/en-us/articles/360030843331-Enabling-Server-Discovery · Disboard https://disboard.org/site/guidelines
+- Discord: правила (с 29.09.2025) https://discord.com/guidelines · правила сервера, гайд для модераторов (15.03.2024) https://discord.com/moderation/1500000176081-203-developing-server-rules · сообщения от незнакомых (22.09.2026) https://discord.com/blog/safer-for-teens-same-discord-for-adults · Reactiflux https://www.reactiflux.com/promotion · Server Discovery (вторично) https://support.discord.com/hc/en-us/articles/360030843331-Enabling-Server-Discovery · Disboard https://disboard.org/site/guidelines
 - Slack: https://slack.com/acceptable-use-policy · WooCommerce https://developer.woocommerce.com/code-of-conduct/ · HubSpot (вторично) https://developers.hubspot.com/community/slack/code-of-conduct
-- Telegram: https://telegram.org/tos · https://telegram.org/faq_spam · антиспам https://core.telegram.org/api/antispam · медленный режим https://telegram.org/blog/silent-messages-slow-mode · поиск по постам (31.07.2025) https://telegram.org/blog/post-search-story-albums-and-more · TGStat https://tgstat.com/en
+- Telegram: https://telegram.org/tos · https://telegram.org/faq_spam · антиспам https://core.telegram.org/api/antispam · медленный режим https://telegram.org/blog/silent-messages-slow-mode · поиск по постам (31.07.2025) https://telegram.org/blog/post-search-story-albums-and-more · квота поиска https://core.telegram.org/api/search · TGStat https://tgstat.com/en
 - Facebook: спам https://transparency.meta.com/policies/community-standards/spam/ · инструменты админов https://about.fb.com/news/2021/06/new-tools-to-help-group-admins-manage-their-communities/
 - LinkedIn: https://www.linkedin.com/help/linkedin/answer/61176 · https://www.linkedin.com/help/linkedin/answer/a569220
-- Stack Overflow: самопромо https://stackoverflowteams.com/help/promotion · как отвечать https://stackoverflowteams.com/help/how-to-answer · спам-фильтр (15.01.2026) https://stackoverflow.blog/2026/01/15/how-stack-overflow-is-taking-on-spam-and-bad-actors/ (оригиналы на stackoverflow.com закрыты для автоматического чтения, взято с зеркала на том же движке)
+- Stack Overflow: самопромо https://stackoverflowteams.com/help/promotion · как отвечать https://stackoverflowteams.com/help/how-to-answer · спам-фильтр (15.01.2026) https://stackoverflow.blog/2026/01/15/how-stack-overflow-is-taking-on-spam-and-bad-actors/ (оригиналы на stackoverflow.com закрыты для автоматического чтения; stackoverflowteams.com — справка корпоративного продукта Stack Internal на том же движке, не публичного Stack Overflow, поэтому **[вторично]**)
 - Quora (вторично): https://help.quora.com/hc/en-us/articles/115004211543
 - Discourse, уровни доверия: https://blog.discourse.org/2018/06/understanding-discourse-trust-levels/
 - Indie Hackers: https://www.indiehackers.com

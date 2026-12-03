@@ -9,20 +9,33 @@
     python scripts/check_site.py --tg-bot example_bot              # карточка бота на t.me
     python scripts/check_site.py --tg-channel example_channel      # публичная лента t.me/s/
     python scripts/check_site.py --miniapp-host app.example.com    # хост Mini App закрыт от индекса
-    python scripts/check_site.py --local .                         # сайт ещё не выложен: проверка по коду
+    python scripts/check_site.py http://localhost:8000             # сайт запущен у тебя: правки до выкладки
+    python scripts/check_site.py http://127.0.0.1:8000 --host example.com  # сайт выбирает версию по домену
+    python scripts/check_site.py --local .                         # по коду, в сеть не ходит
 
 Только GET и HEAD, ничего не меняет и не атакует. Запускай только на своих сайтах:
 после каждой выкладки, где менялись страницы, заголовки или адреса.
+
+Локальный адрес (http://localhost:8000, 127.0.0.1:5000, адрес с портом или *.test) — те же пункты по сайту,
+запущенному у тебя. Страницы из карты проверяются на этом адресе (путь тот же), canonical сверяется по пути.
+Пропускает то, что видно только на боевом домене: переход http→https, www, взаимность hreflang (C1, C2, F3).
+Сайт отдаёт robots.txt, карту и язык по домену (тестовому адресу — «Disallow: /» и пустую карту) — добавь
+--host <боевой домен>: скрипт представится им (заголовок Host), а ходить будет на локальный адрес.
+
 С --local только читает файлы проекта и в сеть не ходит: robots.txt, карта сайта, title, description,
-canonical, Open Graph и noindex по коду (Next.js App Router — точно, pages/ и HTML — примерно).
+canonical, Open Graph и noindex по коду (Next.js App Router — точно, pages/ и HTML — примерно). Если robots.txt
+и карту отдаёт сервер (FastAPI, Flask, Django, Express — маршрут в коде), пишет «?» и просит проверить на сайте.
 
 Каждая строка начинается с ID пункта чек-листа (knowledge/checklist/INDEX.md):
-  ✓ — в порядке, ! — посмотреть, ✗ — сломано, · — справка (не считается).
+  ✓ — в порядке, ! — посмотреть, ✗ — сломано, · — справка (не считается),
+  ? — не проверено: адрес не ответил или проверить можно только на сайте (не считается проблемой).
+Адреса, которые не ответили (таймаут, обрыв связи), собраны в конце одним блоком «сеть» — это не находка на сайте.
 Код выхода: 0 — нет ✗; 1 — есть ✗ (это находки на сайте, а не поломка скрипта — так и пишет последней строкой);
 2 — не указан ни домен, ни --local, ни флаг Telegram.
 
 Сколько ждёт: каждый запрос — до 10 секунд (--timeout), не ответил — ещё одна попытка. Проверка страниц карты (D8)
 идёт не дольше 5 минут (--max-time) и останавливается после 3 «нет ответа» подряд: что не успел — так и пишет.
+Два домена с картой на 20–30 страниц — обычно 2–3 минуты. Агенту: запускай с таймаутом команды 10 минут или в фоне.
 Ход работы печатает в stderr строками «· …» — видно, даже когда вывод идёт в файл. Кодировку UTF-8 и вывод без
 задержки включает сам: PYTHONIOENCODING и python -u не нужны.
 
@@ -54,11 +67,19 @@ PREVIEW_HOSTS = re.compile(
     r"onrender\.com|herokuapp\.com|ngrok-free\.app|ngrok\.io|trycloudflare\.com|loca\.lt)$",
     re.I,
 )
+LOCAL_HOST = re.compile(  # адрес у себя или в своей сети: http, порт, без www и https-перехода
+    r"^(localhost|127(\.\d{1,3}){3}|0\.0\.0\.0|::1|10(\.\d{1,3}){3}|192\.168(\.\d{1,3}){2}|"
+    r"172\.(1[6-9]|2\d|3[01])(\.\d{1,3}){2})$|\.(localhost|local|test|internal)$",
+    re.I,
+)
 SHOW_MAX = 10  # сколько адресов показывать в одной строке
 
-totals = {"✓": 0, "!": 0, "✗": 0}
+totals = {"✓": 0, "!": 0, "✗": 0, "?": 0}
+NET: list[tuple[str, str, str]] = []  # (ID пунктов, адрес, ошибка) — адреса, которые не ответили
 SHORT = False
 TIMEOUT = 10.0  # секунд на один запрос (--timeout)
+HOST_HEADER: str | None = None  # --host: каким доменом представиться локальному сайту (заголовок Host)
+LOCAL_NETLOCS: set[str] = set()  # хост:порт локальных адресов — только им шлём чужой Host
 MAX_TIME = 300.0  # секунд на проверку страниц карты одного домена (--max-time)
 MAX_BODY = 5_000_000  # больше страницы не читаем
 
@@ -81,7 +102,10 @@ def fetch(url: str, method: str = "GET", tries: int = 2) -> tuple[int, dict, str
     err = ""
     for attempt in range(tries):
         time.sleep(0.3 if attempt == 0 else 2.0 * attempt)  # бережно к своему же серверу
-        req = urllib.request.Request(url, method=method, headers={"User-Agent": UA})
+        headers = {"User-Agent": UA}
+        if HOST_HEADER and urlsplit(url).netloc.lower() in LOCAL_NETLOCS:
+            headers["Host"] = HOST_HEADER  # сайт выбирает язык или версию по домену — представляемся боевым
+        req = urllib.request.Request(url, method=method, headers=headers)
         try:
             with _open(req, timeout=TIMEOUT) as r:
                 body = r.read(MAX_BODY).decode("utf-8", "replace") if method != "HEAD" else ""
@@ -99,6 +123,44 @@ def mark(sign: str, item: str, text: str) -> None:
     if SHORT and sign in ("✓", "·"):
         return
     print(f"  {sign} [{item}] {text}")
+
+
+def net_fail(items: str, url: str, err: str) -> None:
+    """Адрес не ответил (таймаут, обрыв, TLS): это не находка на сайте. Копим в блок «сеть», считаем как «?»."""
+    totals["?"] += 1
+    NET.append((items, url, re.sub(r"\s+", " ", err or "нет ответа").strip()[:70]))
+    progress(f"нет ответа: {url}")
+
+
+def no_dns(err: str) -> bool:
+    return bool(re.search(r"getaddrinfo|Name or service not known|nodename nor servname|No address associated|"
+                          r"Temporary failure in name resolution", err or "", re.I))
+
+
+def target_of(arg: str) -> tuple[str, str, bool]:
+    """Аргумент → (база адреса, хост, локальный ли). example.com → https://example.com;
+    http://localhost:8000 или адрес с портом → как есть (локальный или тестовый сайт)."""
+    a = arg.strip()
+    m = re.match(r"^(https?)://", a, re.I)
+    rest = a[m.end():] if m else a
+    hostport = rest.split("/", 1)[0].strip()
+    try:
+        parts = urlsplit("//" + hostport)
+        host, port = (parts.hostname or hostport).lower(), parts.port
+    except ValueError:
+        host, port = hostport.lower(), None
+    if LOCAL_HOST.search(host) or port is not None:
+        return f"{(m.group(1).lower() if m else 'http')}://{hostport}", host, True
+    return f"https://{hostport}", hostport.lower(), False
+
+
+def to_base(url: str, base: str) -> str:
+    """Тот же путь, но на проверяемом адресе: https://example.com/a?b → http://localhost:8000/a?b."""
+    try:
+        p = urlsplit(url)
+    except ValueError:
+        return url
+    return base + (p.path or "/") + (f"?{p.query}" if p.query else "")
 
 
 def worst(signs: list[str]) -> str:
@@ -174,72 +236,93 @@ def is_preview(url: str, own_hosts: set[str]) -> bool:
 
 # ─── сайт ────────────────────────────────────────────────────────────────────
 
-def site_checks(d: str, indexnow_key: str | None, max_pages: int, own_hosts: set[str], pages: dict) -> None:
-    print(f"\n{d}")
-    progress(f"{d}: главная, переадресации, robots.txt, карта сайта")
-    home = f"https://{d}/"
+def site_checks(arg: str, indexnow_key: str | None, max_pages: int, own_hosts: set[str], pages: dict) -> int:
+    """Пункты по одному домену или локальному адресу. Возвращает, сколько страниц карты взято в проверку."""
+    base, d, local = target_of(arg)
+    if local:
+        LOCAL_NETLOCS.add(urlsplit(base).netloc.lower())
+    as_host = f", представляюсь доменом {HOST_HEADER}" if local and HOST_HEADER else ""
+    print(f"\n{base}" + (f" (локальный или тестовый адрес{as_host}: переходы http→https и www не проверяю)"
+                          if local else ""))
+    progress(f"{base}: главная, переадресации, robots.txt, карта сайта")
+    home = f"{base}/"
+    hosts = own_hosts | ({d} | ({HOST_HEADER.lower()} if HOST_HEADER else set()) if local else set())
+    hint = "" if HOST_HEADER else " Сайт выбирает версию по домену — добавь --host <боевой домен>."
 
     # D1, D2, D3 — robots.txt
-    code, _, robots = fetch(f"https://{d}/robots.txt")
-    if code != 200:
-        robots_text = ""
-        if code == 0:
-            mark("!", "D1", f"robots.txt: нет ответа ({robots[:80]}) — сеть, перепроверь позже")
-        elif code >= 500:
+    code, _, robots = fetch(f"{base}/robots.txt")
+    robots_text = robots if code == 200 else ""
+    if code == 0:
+        net_fail("D1 D2 D3", f"{base}/robots.txt", robots)
+    else:
+        if code >= 500:
             mark("✗", "D1", f"robots.txt → {code}: при ошибке сервера Google может перестать обходить сайт")
-        else:
+        elif code != 200:
             mark("!", "D1", f"robots.txt → {code}: файла нет (всё открыто). Шаблон — knowledge/templates/robots.txt")
-    else:
-        robots_text = robots
-        rp = urllib.robotparser.RobotFileParser()
-        rp.parse(robots_text.splitlines())
-        if not rp.can_fetch("beseo-any-bot", home):
-            mark("✗", "D1", "robots.txt закрывает весь сайт для всех (Disallow: /) — так можно только на тестовом сервере")
         else:
-            mark("✓", "D1", "robots.txt 200, главная открыта для роботов")
+            rp = urllib.robotparser.RobotFileParser()
+            rp.parse(robots_text.splitlines())
+            if not rp.can_fetch("beseo-any-bot", home) and local:
+                mark("!", "D1", "на этом адресе robots.txt закрывает весь сайт — для тестового адреса это нормально, "
+                                "если боевой открыт." + hint)
+                code = 0  # D2 и D3 по закрытому тестовому robots ничего не скажут
+            elif not rp.can_fetch("beseo-any-bot", home):
+                mark("✗", "D1", "robots.txt закрывает весь сайт для всех (Disallow: /) — так можно только на тестовом сервере")
+            else:
+                mark("✓", "D1", "robots.txt 200, главная открыта для роботов")
     has_map = re.search(r"(?im)^\s*sitemap:\s*(\S+)", robots_text)
-    mark("✓" if has_map else "!", "D2", f"строка Sitemap: в robots.txt {'есть' if has_map else 'НЕТ'}")
-    rp_ai = urllib.robotparser.RobotFileParser()
-    rp_ai.parse(robots_text.splitlines())
-    closed = [b for b in AI_SEARCH_BOTS if robots_text and not rp_ai.can_fetch(b, home)]
-    unnamed = [b for b in AI_SEARCH_BOTS
-               if not re.search(rf"(?im)^\s*user-agent:\s*{re.escape(b)}\s*$", robots_text)]
-    if closed:
-        mark("!", "D3", f"закрыты AI-поисковики: {', '.join(closed)} — их ответы не сошлются на сайт")
-    elif unnamed:
-        mark("!", "D3", f"не упомянуты явно: {', '.join(unnamed)} (сейчас пускаются по общему правилу)")
-    else:
-        mark("✓", "D3", "AI-поисковики упомянуты явно и пущены")
+    if code != 0:
+        mark("✓" if has_map else "!", "D2", f"строка Sitemap: в robots.txt {'есть' if has_map else 'НЕТ'}")
+        rp_ai = urllib.robotparser.RobotFileParser()
+        rp_ai.parse(robots_text.splitlines())
+        closed = [b for b in AI_SEARCH_BOTS if robots_text and not rp_ai.can_fetch(b, home)]
+        unnamed = [b for b in AI_SEARCH_BOTS
+                   if not re.search(rf"(?im)^\s*user-agent:\s*{re.escape(b)}\s*$", robots_text)]
+        if closed:
+            mark("!", "D3", f"закрыты AI-поисковики: {', '.join(closed)} — их ответы не сошлются на сайт")
+        elif unnamed:
+            mark("·", "D3", f"не упомянуты явно: {', '.join(unnamed)} — пускаются по общему правилу, это нормально")
+        else:
+            mark("✓", "D3", "AI-поисковики упомянуты явно и пущены")
 
-    # C1 — http → https
-    code, h, _ = fetch(f"http://{d}/", tries=1)
-    loc = h.get("location", "")
-    if code in (301, 308) and loc.startswith("https://"):
-        mark("✓", "C1", f"http → {code} {loc}")
-    elif code in (302, 303, 307) and loc.startswith("https://"):
-        mark("!", "C1", f"http → {code} (временный переход) — лучше постоянный 301")
-    elif code == 200:
-        mark("✗", "C1", "сайт открывается по http без перехода на https")
+    # C1 — http → https, C2 — один хост: www или без (только на боевом домене)
+    if local:
+        mark("·", "C1", "переход http→https проверь на боевом домене")
+        mark("·", "C2", "www и без www проверь на боевом домене")
     else:
-        mark("!", "C1", f"http://{d}/ → {code} {loc}".rstrip() + " — проверь вручную")
+        code, h, err = fetch(f"http://{d}/", tries=1)
+        loc = h.get("location", "")
+        if code == 0:
+            net_fail("C1", f"http://{d}/", err)
+        elif code in (301, 308) and loc.startswith("https://"):
+            mark("✓", "C1", f"http → {code} {loc}")
+        elif code in (302, 303, 307) and loc.startswith("https://"):
+            mark("!", "C1", f"http → {code} (временный переход) — лучше постоянный 301")
+        elif code == 200:
+            mark("✗", "C1", "сайт открывается по http без перехода на https")
+        else:
+            mark("!", "C1", f"http://{d}/ → {code} {loc}".rstrip() + " — проверь вручную")
 
-    # C2 — один хост: www или без
-    bare = d[4:] if d.startswith("www.") else d
-    code_w, hw, _ = fetch(f"https://www.{bare}/", tries=1)
-    code_b, hb, _ = fetch(f"https://{bare}/", "HEAD", tries=1)
-    if code_w in (301, 308) and bare in hw.get("location", "") and "www." not in hw.get("location", ""):
-        mark("✓", "C2", f"www.{bare} → {code_w} {hw.get('location', '')}")
-    elif code_b in (301, 308) and "www." in hb.get("location", ""):
-        mark("✓", "C2", f"{bare} → {code_b} {hb.get('location', '')} (основной — www)")
-    elif code_w == 0:
-        mark("·", "C2", f"www.{bare} не отвечает (нет DNS-записи?) — дублей хоста нет")
-    else:
-        mark("!", "C2", f"www.{bare} → {code_w}, {bare} → {code_b} — выбери один адрес и переадресуй второй (301)")
+        bare = d[4:] if d.startswith("www.") else d
+        code_w, hw, err_w = fetch(f"https://www.{bare}/", tries=1)
+        code_b, hb, err_b = fetch(f"https://{bare}/", "HEAD", tries=1)
+        if code_w in (301, 308) and bare in hw.get("location", "") and "www." not in hw.get("location", ""):
+            mark("✓", "C2", f"www.{bare} → {code_w} {hw.get('location', '')}")
+        elif code_b in (301, 308) and "www." in hb.get("location", ""):
+            mark("✓", "C2", f"{bare} → {code_b} {hb.get('location', '')} (основной — www)")
+        elif code_w == 0 and no_dns(err_w):
+            mark("·", "C2", f"www.{bare} не отвечает (нет DNS-записи) — дублей хоста нет")
+        elif code_w == 0 or code_b == 0:
+            net_fail("C2", f"https://www.{bare}/" if code_w == 0 else f"https://{bare}/", err_w if code_w == 0 else err_b)
+        else:
+            mark("!", "C2", f"www.{bare} → {code_w}, {bare} → {code_b} — выбери один адрес и переадресуй второй (301)")
 
     # C4 — случайный адрес отдаёт 404
     junk = "beseo-check-" + "".join(random.choices(string.ascii_lowercase + string.digits, k=10))
-    code, h, _ = fetch(f"https://{d}/{junk}", tries=1)
-    if code in (404, 410):
+    code, h, err = fetch(f"{base}/{junk}", tries=1)
+    if code == 0:
+        net_fail("C4", f"{base}/{junk}", err)
+    elif code in (404, 410):
         mark("✓", "C4", f"несуществующий адрес → {code}")
     elif code == 200:
         mark("✗", "C4", "несуществующий адрес → 200 («мягкая» 404): поисковик видит тысячи пустых страниц")
@@ -247,20 +330,27 @@ def site_checks(d: str, indexnow_key: str | None, max_pages: int, own_hosts: set
         mark("!", "C4", f"несуществующий адрес → {code} {h.get('location', '')}".rstrip())
 
     # D7 — карта сайта
-    sitemap_url = has_map.group(1) if has_map else f"https://{d}/sitemap.xml"
+    sitemap_url = has_map.group(1) if has_map else f"{base}/sitemap.xml"
+    if local:
+        sitemap_url = to_base(sitemap_url, base)
     code, _, smap = fetch(sitemap_url)
-    urls = re.findall(r"<loc>\s*([^<\s]+)\s*</loc>", smap)
+    urls = re.findall(r"<loc>\s*([^<\s]+)\s*</loc>", smap) if code else []
     if "<sitemapindex" in smap:  # индекс карт: берём адреса из вложенных карт
         nested = []
         for sub in urls[:20]:
-            _, _, s = fetch(sub)
-            nested += re.findall(r"<loc>\s*([^<\s]+)\s*</loc>", s)
+            sub = to_base(sub, base) if local else sub
+            c, _, s = fetch(sub)
+            if c == 0:
+                net_fail("D7", sub, s)
+            nested += re.findall(r"<loc>\s*([^<\s]+)\s*</loc>", s) if c else []
         urls = nested
     if code == 0:
-        mark("!", "D7", f"карта сайта: нет ответа ({smap[:80]}) — сеть, перепроверь позже")
+        net_fail("D7 D8", sitemap_url, smap)
+    elif local and code == 200 and not urls:
+        mark("!", "D7", f"на этом адресе карта пустая ({sitemap_url}) — страницы карты не проверить." + hint)
     else:
         mark("✓" if code == 200 and urls else "✗", "D7", f"карта сайта {code}: {len(urls)} адресов ({sitemap_url})")
-    bad_hosts = [u for u in urls if is_preview(u, own_hosts)]
+    bad_hosts = [u for u in urls if is_preview(u, hosts)]
     if bad_hosts:
         mark("✗", "C6", "в карте адреса localhost или превью: " + short_list(bad_hosts))
     if len(urls) > max_pages:
@@ -268,26 +358,25 @@ def site_checks(d: str, indexnow_key: str | None, max_pages: int, own_hosts: set
 
     # D8 — каждая страница карты отвечает 200 без перехода
     broken = []
-    todo = urls[:max_pages]
-    started, silent, done = time.monotonic(), 0, 0
+    todo = [to_base(u, base) for u in urls[:max_pages]] if local else urls[:max_pages]
+    started, silent, done, quiet, stopped = time.monotonic(), 0, 0, 0, ""
     if todo:
-        progress(f"{d}: страницы карты — {len(todo)} шт., до {int(MAX_TIME)} с")
+        progress(f"{base}: страницы карты — {len(todo)} шт., до {int(MAX_TIME)} с")
     for u in todo:
         if time.monotonic() - started > MAX_TIME:
-            mark("!", "D8", f"проверено {done} из {len(todo)} страниц за {int(MAX_TIME)} с, остальные не успел — "
-                            "запусти с --max-time 600 или --max-pages 50")
+            stopped = f"за {int(MAX_TIME)} с не успел — запусти с --max-time 600 или --max-pages 50"
             break
         if silent >= 3:
-            mark("!", "D8", f"3 страницы подряд без ответа — проверку карты остановил на {done} из {len(todo)}: "
-                            "сайт не отвечает или режет частые запросы, перепроверь позже")
+            stopped = "3 страницы подряд без ответа — сайт не отвечает или режет частые запросы, остальные не проверял"
             break
         done += 1
         if done % 20 == 0:
-            progress(f"{d}: страницы карты {done}/{len(todo)}")
+            progress(f"{base}: страницы карты {done}/{len(todo)}")
         code, hdrs, html = fetch(u)
         if code == 0:
             silent += 1
-            mark("!", "D8", f"{u} → нет ответа ({html[:60]}) — сеть или таймаут, перепроверь позже")
+            quiet += 1
+            net_fail("D8", u, html)
             continue
         silent = 0
         if code != 200:
@@ -295,30 +384,48 @@ def site_checks(d: str, indexnow_key: str | None, max_pages: int, own_hosts: set
             continue
         pages[u] = parse(html)
         pages[u]["x_robots"] = hdrs.get("x-robots-tag", "")
+        pages[u]["local"] = local
     if broken:
         mark("✗", "D8", "в карте не 200: " + short_list(broken))
-    elif urls and done == len(todo):
-        mark("✓", "D8", f"все {min(len(urls), max_pages)} адресов карты отвечают 200 без перехода")
+    if quiet or stopped:
+        mark("?", "D8", f"проверено {done - quiet} из {len(todo)} страниц карты, без ответа {quiet}"
+                        + (f"; {stopped}" if stopped else "")
+                        + " — пункты по страницам (B1, E1, E2, AC1 и др.) неполные, перепроверь позже")
+    elif urls and not broken:
+        mark("✓", "D8", f"все {len(todo)} адресов карты отвечают 200 без перехода"
+                        + (" (на этом адресе, пути из карты)" if local else ""))
 
     # L1 — ключ IndexNow
     if indexnow_key:
-        code, _, key = fetch(f"https://{d}/{indexnow_key}.txt")
-        mark("✓" if code == 200 and key.strip() == indexnow_key else "✗", "L1",
-             f"файл ключа IndexNow /{indexnow_key}.txt → {code}"
-             + ("" if code == 200 and key.strip() == indexnow_key else " — нет файла или в нём не тот ключ"))
+        code, _, key = fetch(f"{base}/{indexnow_key}.txt")
+        if code == 0:
+            net_fail("L1", f"{base}/{indexnow_key}.txt", key)
+        elif code == 200 and key.strip() == indexnow_key:
+            mark("✓", "L1", f"файл ключа IndexNow /{indexnow_key}.txt → 200, ключ совпадает")
+        elif code == 200:
+            mark("✗", "L1", f"файл ключа /{indexnow_key}.txt есть, но в нём не тот ключ")
+        else:
+            mark("✗", "L1", f"файл ключа IndexNow /{indexnow_key}.txt → {code} — файла нет, выложи его")
 
     # L3 — llms.txt (необязательный, не считается)
-    code, _, llms = fetch(f"https://{d}/llms.txt", tries=1)
-    mark("·", "L3", f"/llms.txt → {code}" + (" — есть" if code == 200 and llms.strip()
-                                             else " — необязательно: Google и Яндекс его не используют"))
+    code, _, llms = fetch(f"{base}/llms.txt", tries=1)
+    if code == 0:
+        net_fail("L3", f"{base}/llms.txt", llms)
+    else:
+        mark("·", "L3", f"/llms.txt → {code}" + (" — есть" if code == 200 and llms.strip()
+                                                 else " — необязательно: Google и Яндекс его не используют"))
+    return len(todo)
 
 
 # ─── страницы из карты ───────────────────────────────────────────────────────
 
-def page_checks(pages: dict, own_hosts: set[str]) -> None:
+def page_checks(pages: dict, own_hosts: set[str], todo: int) -> None:
     if not pages:
         return
-    print(f"\nстраницы из карты: {len(pages)}")
+    print(f"\nстраницы из карты: разобрано {len(pages)} из {todo}"
+          + (" (остальные — не 200, см. D8, или не ответили, см. блок «сеть»)" if len(pages) < todo else ""))
+    quiet: set[str] = set()  # пункты, где часть адресов не ответила: «✓ все» по ним не пишем
+    local_hreflang = False
     found: dict[str, list[tuple[str, str]]] = {k: [] for k in
                                                ("B1", "B5", "E1", "E2", "E3", "E4", "AC1", "G1", "C6", "F1", "F3")}
 
@@ -367,7 +474,7 @@ def page_checks(pages: dict, own_hosts: set[str]) -> None:
             found["E3"].append(("!", f"{u}: нет canonical"))
         elif not can.startswith("http"):
             found["E3"].append(("!", f"{u}: canonical не полный адрес ({can})"))
-        elif can.rstrip("/") != u.rstrip("/"):
+        elif (_path_of(can) != _path_of(u)) if p.get("local") else (can.rstrip("/") != u.rstrip("/")):
             found["E3"].append(("✗", f"{u}: canonical → {can}"))
         # E4 — lang и viewport
         if not p["lang"]:
@@ -383,14 +490,20 @@ def page_checks(pages: dict, own_hosts: set[str]) -> None:
         elif not p["og_image"].startswith("http"):
             found["G1"].append(("!", f"{u}: og:image не полный адрес ({p['og_image']})"))
         # C6 — localhost и превью в canonical и og:url
+        hosts = own_hosts | ({host_of(u)} if p.get("local") else set())
         for label, val in (("canonical", can), ("og:url", p["og_url"])):
-            if val and is_preview(val, own_hosts):
+            if val and is_preview(val, hosts):
                 found["C6"].append(("✗", f"{u}: {label} → {val}"))
         # F1, F3 — hreflang
         if p["alt"]:
             if not any(k.lower() == "x-default" for k in p["alt"]):
                 found["F1"].append(("!", f"{u}: нет x-default"))
             own = {k: v for k, v in p["alt"].items() if k.lower() != "x-default"}
+            if p.get("local"):  # на локальном адресе — только ссылка на себя по пути; взаимность — на боевом
+                local_hreflang = True
+                if _path_of(u) not in {_path_of(v) for v in own.values()}:
+                    found["F1"].append(("✗", f"{u}: hreflang не ссылается на саму страницу"))
+                continue
             if u not in own.values() and u.rstrip("/") not in {v.rstrip("/") for v in own.values()}:
                 found["F1"].append(("✗", f"{u}: hreflang не ссылается на саму страницу"))
             for lang, other_url in own.items():
@@ -400,7 +513,8 @@ def page_checks(pages: dict, own_hosts: set[str]) -> None:
                 if other is None:
                     code, _, html = fetch(other_url)
                     if code == 0:
-                        found["F3"].append(("!", f"{u}: hreflang {lang} → {other_url} не ответил, перепроверь"))
+                        net_fail("F3", other_url, html)
+                        quiet |= {"F1", "F3"}
                         continue
                     if code != 200:
                         found["F3"].append(("✗", f"{u}: hreflang {lang} → {other_url} отвечает {code}"))
@@ -417,15 +531,24 @@ def page_checks(pages: dict, own_hosts: set[str]) -> None:
         "F3": "адреса hreflang отвечают 200",
     }
     has_hreflang = any(p["alt"] for p in pages.values() if not p.get("synthetic"))
-    report_found(found, ok_text, skip=() if has_hreflang else ("F1", "F3"))
+    if local_hreflang:
+        ok_text["F1"] = "hreflang с x-default и ссылкой на себя (взаимность — на боевом)"
+        quiet.add("F3")
+    real = sum(1 for p in pages.values() if not p.get("synthetic"))
+    report_found(found, ok_text, skip=() if has_hreflang else ("F1", "F3"), quiet=quiet,
+                 scope=f"все {real} разобранных стр." if real < todo else "все страницы")
+    if local_hreflang:
+        mark("·", "F3", "локальный адрес: взаимность hreflang и ответы других языковых адресов проверь на боевом")
 
 
-def report_found(found: dict, ok_text: dict, skip: tuple = ()) -> None:
+def report_found(found: dict, ok_text: dict, skip: tuple = (), quiet: set = frozenset(),
+                 scope: str = "все страницы") -> None:
     for item, rows in found.items():
         if item in skip:
             continue
         if not rows:
-            mark("✓", item, f"{ok_text[item]}: все страницы")
+            if item not in quiet:  # часть адресов не ответила — «✓ все» было бы неправдой
+                mark("✓", item, f"{ok_text[item]}: {scope}")
             continue
         note = " — доступность, не SEO" if item == "AC1" else ""
         mark(worst([s for s, _ in rows]), item, f"замечаний — {len(rows)}{note}: " + short_list([t for _, t in rows]))
@@ -444,6 +567,51 @@ OG_FILE = re.compile(r"^(opengraph|twitter)-image\.(png|jpe?g|gif|tsx|jsx|ts|js)
 LOCAL_SKIP = {"node_modules", ".git", ".next", ".beseo", ".berkn", ".besecurity", ".vercel", ".turbo",
               ".svelte-kit", ".nuxt", ".output", "coverage", ".cache", "dist", "build", "out"}
 DYN = "задан кодом (переменная или generateMetadata) — проверь после выкладки"
+
+
+CODE_EXT = (".py", ".js", ".mjs", ".cjs", ".ts", ".go", ".rb", ".php", ".java", ".kt", ".cs", ".rs", ".ex")
+CODE_SKIP = LOCAL_SKIP | {"venv", ".venv", "env", "__pycache__", "site-packages", "vendor", "public", "static",
+                          "assets", "migrations", "tests", "test", "__tests__", "docs"}
+ROUTE = {
+    "robots": re.compile(r"""['"`]\^?/?robots\\?\.txt"""),
+    "sitemap": re.compile(r"""['"`]\^?/?sitemap[\w-]*\\?\.xml"""),
+}
+SERVER_PY = re.compile(r"(?im)^\s*(fastapi|flask|django|starlette|aiohttp|sanic|litestar|quart|tornado)\b")
+SERVER_JS = re.compile(r'"(express|fastify|koa|hono|@nestjs/core|@hapi/hapi)"\s*:')
+SERVER_NAMES = {"fastapi": "FastAPI", "flask": "Flask", "django": "Django", "express": "Express", "@nestjs/core": "NestJS",
+                "@hapi/hapi": "hapi"}
+
+
+def server_site(root: str) -> tuple[str | None, dict[str, str]]:
+    """Сайт, где страницы, robots.txt и карту отдаёт сервер: (фреймворк или None, {"robots"|"sitemap": "файл:строка"})."""
+    fw = None
+    for sub in ("", "backend", "server", "api", "app", "src"):
+        d = os.path.join(root, sub)
+        for f in ("requirements.txt", "requirements.in", "pyproject.toml", "Pipfile", "setup.py"):
+            m = SERVER_PY.search(_read(os.path.join(d, f)))
+            fw = fw or (m and SERVER_NAMES.get(m.group(1).lower(), m.group(1).capitalize()))
+        m = SERVER_JS.search(_read(os.path.join(d, "package.json")))
+        fw = fw or (m and SERVER_NAMES.get(m.group(1), m.group(1).capitalize()))
+    routes: dict[str, str] = {}
+    seen = 0
+    for dirpath, dirnames, filenames in os.walk(root):
+        dirnames[:] = [x for x in dirnames if x not in CODE_SKIP and not x.startswith(".")]
+        for f in filenames:
+            if not f.endswith(CODE_EXT) or ".min." in f:
+                continue
+            path = os.path.join(dirpath, f)
+            seen += 1
+            if seen > 5000 or os.path.getsize(path) > 1_000_000:
+                continue
+            src = _read(path)
+            for key, rx in ROUTE.items():
+                if key not in routes:
+                    m = rx.search(src)
+                    if m:
+                        routes[key] = f"{_rel(path, root)}:{src.count(chr(10), 0, m.start()) + 1}"
+            if len(routes) == 2:
+                return fw, routes
+    return fw, routes
 
 
 def is_generic_title(title: str | None) -> bool:
@@ -757,7 +925,7 @@ def local_nx1(root: str, pkg: str) -> None:
     mark("·", "NX1", f"Next {major}.{minor} ({src}): {hint}")
 
 
-def local_robots(root: str, own_hosts: set[str]) -> None:
+def local_robots(root: str, own_hosts: set[str], server: tuple[str | None, dict]) -> None:
     for rel in ("public/robots.txt", "static/robots.txt", "app/robots.txt", "src/app/robots.txt", "robots.txt"):
         path = os.path.join(root, rel)
         if not os.path.isfile(path):
@@ -779,7 +947,7 @@ def local_robots(root: str, own_hosts: set[str]) -> None:
         if closed:
             mark("!", "D3", f"закрыты AI-поисковики: {', '.join(closed)} — их ответы не сошлются на сайт")
         elif unnamed:
-            mark("!", "D3", f"не упомянуты явно: {', '.join(unnamed)} (сейчас пускаются по общему правилу)")
+            mark("·", "D3", f"не упомянуты явно: {', '.join(unnamed)} — пускаются по общему правилу, это нормально")
         else:
             mark("✓", "D3", "AI-поисковики упомянуты явно и пущены")
         return
@@ -795,14 +963,24 @@ def local_robots(root: str, own_hosts: set[str]) -> None:
         has_map = bool(re.search(r"\bsitemap\s*:", src))
         mark("✓" if has_map else "!", "D2", f"{rel}: поле sitemap {'есть' if has_map else 'НЕТ'}")
         missing = [b for b in AI_SEARCH_BOTS if b not in src]
-        mark("!" if missing else "✓", "D3",
-             f"не упомянуты явно: {', '.join(missing)}" if missing else "AI-поисковики упомянуты явно")
+        mark("·" if missing else "✓", "D3",
+             f"не упомянуты явно: {', '.join(missing)} — пускаются по общему правилу" if missing
+             else "AI-поисковики упомянуты явно")
+        return
+    fw, routes = server
+    if routes.get("robots"):
+        mark("?", "D1", f"robots.txt отдаёт сервер ({routes['robots']}) — D1–D3 проверь на сайте: "
+                        "check_site.py <домен> или по запущенному у тебя http://localhost:<порт>")
+        return
+    if fw:
+        mark("?", "D1", f"файла robots.txt нет, а сайт серверный ({fw}) — robots может отдавать код, маршрута "
+                        "/robots.txt не нашёл; проверь на сайте или по http://localhost:<порт>")
         return
     mark("!", "D1", "robots.txt нет ни в public/, ни как app/robots.ts (всё открыто). Шаблон — knowledge/templates/robots.txt")
     mark("!", "D2", "строки Sitemap: нет — нет и robots.txt")
 
 
-def local_sitemap(root: str, pkg: str, own_hosts: set[str]) -> None:
+def local_sitemap(root: str, pkg: str, own_hosts: set[str], server: tuple[str | None, dict]) -> None:
     for rel in ("public/sitemap.xml", "public/sitemap-index.xml", "public/sitemap_index.xml", "static/sitemap.xml",
                 "app/sitemap.xml", "src/app/sitemap.xml", "sitemap.xml"):
         path = os.path.join(root, rel)
@@ -827,6 +1005,15 @@ def local_sitemap(root: str, pkg: str, own_hosts: set[str]) -> None:
             return
     if re.search(r"\"@astrojs/sitemap\"|\"@nuxtjs/sitemap\"|\"vite-plugin-sitemap\"", pkg):
         mark("✓", "D7", "карту соберёт плагин при сборке (package.json) — адреса проверь после выкладки")
+        return
+    fw, routes = server
+    if routes.get("sitemap"):
+        mark("?", "D7", f"карту отдаёт сервер ({routes['sitemap']}) — проверь на сайте: check_site.py <домен> "
+                        "или по запущенному у тебя http://localhost:<порт>")
+        return
+    if fw:
+        mark("?", "D7", f"файла карты нет, а сайт серверный ({fw}) — карту может отдавать код, маршрута /sitemap.xml "
+                        "не нашёл; проверь на сайте или по http://localhost:<порт>")
         return
     mark("✗", "D7", "карты сайта нет: ни public/sitemap.xml, ни app/sitemap.ts — поисковику не из чего взять "
                     "список страниц. Шаблон — knowledge/templates/meta.md (app/sitemap.ts)")
@@ -855,7 +1042,7 @@ def _lang_somewhere(root: str) -> bool | None:
 
 def local_checks(root: str) -> None:
     root = os.path.abspath(root)
-    print(f"\n{root} (по коду: сайт ещё не выложен, в сеть не хожу)")
+    print(f"\n{root} (по коду, в сеть не хожу)")
     if not os.path.isdir(root):
         mark("✗", "A1", "папки нет — проверь путь")
         return
@@ -869,9 +1056,10 @@ def local_checks(root: str) -> None:
     base = bm.group(1) if bm else None
     own_hosts = {host_of(base)} - {""} if base and not is_preview(base, set()) else set()
 
+    server = server_site(root) if not app else (None, {})
     local_nx1(root, pkg)
-    local_robots(root, own_hosts)
-    local_sitemap(root, pkg, own_hosts)
+    local_robots(root, own_hosts, server)
+    local_sitemap(root, pkg, own_hosts, server)
     if base and is_preview(base, set()):
         mark("✗", "C6", f"metadataBase → {base}: canonical и og:url уйдут на localhost или превью")
 
@@ -955,7 +1143,10 @@ def local_checks(root: str) -> None:
                 if pr["h1"] != 1:
                     found["AC1"].append(("!", f"{route}: h1 — {pr['h1']}"))
 
-    if not pages:
+    if not pages and server[0]:
+        mark("·", "A1", f"страницы собирает сервер ({server[0]}) — по коду их не разобрать. Запусти сайт у себя и "
+                        "проверь: check_site.py http://localhost:<порт>")
+    elif not pages:
         mark("·", "A1", "страниц не нашёл (нет app/**/page.*, pages/ и HTML-файлов) — title, description и OG "
                         "проверь по коду глазами")
     else:
@@ -996,8 +1187,9 @@ def local_checks(root: str) -> None:
             "C6": "нет localhost и превью в canonical и og:url",
         }
         report_found(found, ok_text)
-    mark("·", "M1", "это проверка по коду. После выкладки запусти без --local: переходы http→https и www, 404, "
-                    "ответ каждой страницы карты, текст без JavaScript и скорость видны только на живом сайте")
+    mark("·", "M1", "это проверка по коду. Ответ каждой страницы карты, 404 и текст без JavaScript — запусти сайт у "
+                    "себя и проверь check_site.py http://localhost:<порт>; переходы http→https и www и скорость — "
+                    "только на боевом: check_site.py <домен>")
 
 
 # ─── Telegram ────────────────────────────────────────────────────────────────
@@ -1006,6 +1198,9 @@ def tg_bot(username: str) -> None:
     username = username.lstrip("@")
     print(f"\nt.me/{username}")
     code, _, html = fetch(f"https://t.me/{username}")
+    if code == 0:
+        net_fail("TG1 TG3", f"https://t.me/{username}", html)
+        return
     if code != 200:
         mark("!", "TG1", f"t.me/{username} → {code} {html[:60] if code == 0 else ''}".rstrip())
         return
@@ -1025,8 +1220,10 @@ def tg_channel(name: str) -> None:
     name = name.lstrip("@")
     print(f"\nt.me/s/{name}")
     code, h, html = fetch(f"https://t.me/s/{name}")
-    posts = len(re.findall(r"tgme_widget_message_wrap", html))
-    if code == 200 and posts:
+    posts = len(re.findall(r"tgme_widget_message_wrap", html)) if code else 0
+    if code == 0:
+        net_fail("TG5", f"https://t.me/s/{name}", html)
+    elif code == 200 and posts:
         mark("✓", "TG5", f"публичная лента открывается, постов на странице: {posts}")
     elif code in (301, 302):
         mark("✗", "TG5", f"t.me/s/{name} → {code} {h.get('location', '')} — канал не публичный или нет @username")
@@ -1038,6 +1235,9 @@ def miniapp_host(host: str) -> None:
     host = host.replace("https://", "").replace("http://", "").strip("/")
     print(f"\n{host} (Mini App)")
     code, h, html = fetch(f"https://{host}/")
+    if code == 0:
+        net_fail("TG7", f"https://{host}/", html)
+        return
     meta_noindex = "noindex" in (parse(html)["robots"].lower() if html else "")
     if "noindex" in h.get("x-robots-tag", "").lower():
         mark("✓", "TG7", f"X-Robots-Tag: {h.get('x-robots-tag')}")
@@ -1050,17 +1250,24 @@ def miniapp_host(host: str) -> None:
 # ─── запуск ──────────────────────────────────────────────────────────────────
 
 def main() -> int:
-    global SHORT, TIMEOUT, MAX_TIME
+    global SHORT, TIMEOUT, MAX_TIME, HOST_HEADER
     ap = argparse.ArgumentParser(
         prog="check_site.py",
-        description="BeSEO: живая проверка SEO сайта и карточек Telegram, а до выкладки — по коду (--local). Только чтение. "
-                    "Строки помечены ID пунктов чек-листа knowledge/checklist/INDEX.md.",
+        description="BeSEO: живая проверка SEO сайта и карточек Telegram; до выкладки — по сайту, запущенному у тебя "
+                    "(http://localhost:8000), или по коду (--local). Только чтение. "
+                    "Строки помечены ID пунктов чек-листа knowledge/checklist/INDEX.md: ✓ в порядке, ! посмотреть, "
+                    "✗ сломано, · справка, ? не проверено (адрес не ответил или проверить можно только на сайте).",
         epilog="Код выхода: 0 — нет ✗, 1 — есть ✗ (находки, а не поломка скрипта), 2 — не указан ни домен, ни --local, "
-               "ни флаг Telegram.",
+               "ни флаг Telegram. Адреса без ответа — в блоке «сеть» в конце: это не проблема сайта, перепроверь позже.",
     )
-    ap.add_argument("domains", nargs="*", help="домены без https://, например example.com example.ru")
+    ap.add_argument("domains", nargs="*",
+                    help="домены без https:// (example.com example.ru) или сайт, запущенный у тебя, — адрес со схемой "
+                         "и портом (http://localhost:8000): те же пункты, кроме http→https, www и взаимности hreflang")
     ap.add_argument("--local", metavar="PATH",
-                    help="сайт ещё не выложен: проверить по коду в папке PATH (robots, карта, мета-теги); в сеть не ходит")
+                    help="проверить по коду в папке PATH (robots, карта, мета-теги); в сеть не ходит")
+    ap.add_argument("--host", metavar="ДОМЕН",
+                    help="с локальным адресом: представиться сайту боевым доменом (заголовок Host) — для сайтов, "
+                         "которые выбирают язык, robots.txt и карту по домену. Например: http://127.0.0.1:8000 --host example.com")
     ap.add_argument("--short", action="store_true", help="печатать только проблемы и итог")
     ap.add_argument("--indexnow-key", metavar="KEY", help="проверить файл ключа IndexNow /KEY.txt (пункт L1)")
     ap.add_argument("--max-pages", type=int, default=200, metavar="N",
@@ -1074,9 +1281,10 @@ def main() -> int:
     ap.add_argument("--miniapp-host", metavar="HOST", help="хост Mini App: заголовок X-Robots-Tag: noindex (TG7)")
     args = ap.parse_args()
     SHORT = args.short
+    HOST_HEADER = (args.host or "").replace("https://", "").replace("http://", "").strip("/") or None
     TIMEOUT, MAX_TIME = max(1.0, args.timeout), max(10.0, args.max_time)
 
-    domains = [a.replace("https://", "").replace("http://", "").strip("/") for a in args.domains]
+    domains = [a.strip() for a in args.domains if a.strip().strip("/")]
     if not domains and not args.local and not (args.tg_bot or args.tg_channel or args.miniapp_host):
         ap.print_help()
         return 2
@@ -1085,17 +1293,24 @@ def main() -> int:
         print("═══ SEO по коду")
         local_checks(args.local)
 
+    page_line = ""
     if domains:
         print("═══ SEO")
         own_hosts = set()
-        for d in domains:
-            bare = d[4:] if d.startswith("www.") else d
-            own_hosts |= {bare.lower(), f"www.{bare}".lower()}
+        for a in domains:
+            _, d, local = target_of(a)
+            if not local:
+                bare = d[4:] if d.startswith("www.") else d
+                own_hosts |= {bare, f"www.{bare}"}
         pages: dict[str, dict] = {}
-        for d in domains:
-            site_checks(d, args.indexnow_key, max(1, args.max_pages), own_hosts, pages)
-        progress(f"разбираю страницы: {len(pages)}")
-        page_checks(pages, own_hosts)
+        todo = 0
+        for a in domains:
+            todo += site_checks(a, args.indexnow_key, max(1, args.max_pages), own_hosts, pages)
+        parsed = len(pages)
+        progress(f"разбираю страницы: {parsed}")
+        page_checks(pages, own_hosts, todo)
+        if todo:
+            page_line = f"   страниц разобрано {parsed} из {todo}"
 
     if args.tg_bot or args.tg_channel or args.miniapp_host:
         print("\n═══ Telegram")
@@ -1106,7 +1321,18 @@ def main() -> int:
         if args.miniapp_host:
             miniapp_host(args.miniapp_host)
 
-    print(f"\nитог: ✓ {totals['✓']}   ! {totals['!']}   ✗ {totals['✗']}   (пункты — knowledge/checklist/INDEX.md)")
+    if NET:
+        print(f"\n═══ сеть: адресов без ответа — {len(NET)} (таймаут или обрыв связи; это не находка на сайте)")
+        for items, url, err in NET[:SHOW_MAX * 2]:
+            print(f"  ? [{items}] {url} — {err}")
+        if len(NET) > SHOW_MAX * 2:
+            print(f"  … и ещё {len(NET) - SHOW_MAX * 2}")
+        if any(re.search(r"10061|refused", e, re.I) for _, _, e in NET):
+            print("  Отказ в подключении: сайт по этому адресу не запущен или порт другой — запусти его и повтори.")
+        print("  Пункты в скобках по этим адресам не проверены. Повтори позже той же командой; "
+              "сайт медленный — добавь --timeout 20.")
+    print(f"\nитог: ✓ {totals['✓']}   ! {totals['!']}   ✗ {totals['✗']}   ? {totals['?']} (не проверено){page_line}"
+          "   (пункты — knowledge/checklist/INDEX.md)")
     if totals["✗"]:
         print("код выхода 1: нашлись ✗ — это находки, а не поломка скрипта")
     return 1 if totals["✗"] else 0
