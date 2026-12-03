@@ -19,6 +19,9 @@
 422 — адреса не с этого домена или ключ не по формату; 429 — слишком часто, подожди.
 Каждый запрос к сайту ждёт до 20 секунд, не ответил — ещё одна попытка. Сайт так и не ответил — скрипт так и пишет
 («сайт не ответил, повтори позже»): это сеть или таймаут, а не «нет файла».
+
+До выкладки: python scripts/indexnow.py http://localhost:8000 --key KEY — проверит файл ключа и карту на сайте,
+запущенном у тебя, и покажет адреса. Отправить с локального адреса нельзя: поисковики его не видят.
 Нужен только Python 3.10+, без сторонних библиотек.
 """
 from __future__ import annotations
@@ -30,6 +33,7 @@ import sys
 import time
 import urllib.error
 import urllib.request
+from urllib.parse import urlsplit
 
 for _stream in (sys.stdout, sys.stderr):  # консоль Windows по умолчанию не печатает ✓ и ✗; построчно — вывод виден сразу
     if hasattr(_stream, "reconfigure"):
@@ -43,6 +47,36 @@ ANSWERS = {200: "принято", 202: "принято, ключ ещё пров
 
 
 TIMEOUT = 20  # секунд на один запрос к сайту
+LOCAL_HOST = re.compile(  # адрес у себя или в своей сети — как в check_site.py
+    r"^(localhost|127(\.\d{1,3}){3}|0\.0\.0\.0|::1|10(\.\d{1,3}){3}|192\.168(\.\d{1,3}){2}|"
+    r"172\.(1[6-9]|2\d|3[01])(\.\d{1,3}){2})$|\.(localhost|local|test|internal)$",
+    re.I,
+)
+
+
+def target_of(arg: str) -> tuple[str, str, bool]:
+    """Аргумент → (база адреса, домен, локальный ли). example.com → https://example.com;
+    http://localhost:8000 или адрес с портом → как есть: только проверка, без отправки."""
+    a = arg.strip().rstrip("/")
+    m = re.match(r"^(https?)://", a, re.I)
+    hostport = (a[m.end():] if m else a).split("/", 1)[0]
+    try:
+        parts = urlsplit("//" + hostport)
+        host, port = (parts.hostname or hostport).lower(), parts.port
+    except ValueError:
+        host, port = hostport.lower(), None
+    if LOCAL_HOST.search(host) or port is not None:
+        return f"{(m.group(1).lower() if m else 'http')}://{hostport}", hostport, True
+    return f"https://{hostport}", hostport, False
+
+
+def on_base(url: str, base: str) -> str:
+    """Тот же путь на локальном адресе: https://example.com/sitemap.xml → http://localhost:8000/sitemap.xml."""
+    try:
+        p = urlsplit(url)
+    except ValueError:
+        return url
+    return base + (p.path or "/") + (f"?{p.query}" if p.query else "")
 
 
 def get(url: str, tries: int = 2) -> tuple[int, str]:
@@ -69,13 +103,16 @@ def no_answer(d: str, what: str, err: str) -> str:
             "это сеть или таймаут, а не «нет файла»; повтори позже")
 
 
-def sitemap_urls(d: str, explicit: str | None) -> tuple[int, str, list[str], int]:
-    """(код карты, текст ошибки, адреса, сколько вложенных карт не ответило)."""
+def sitemap_urls(base: str, explicit: str | None, local: bool = False) -> tuple[int, str, list[str], int]:
+    """(код карты, текст ошибки, адреса, сколько вложенных карт не ответило). На локальном адресе карты берёт
+    с него же — путь тот же, в интернет не ходит."""
     url = explicit
     if not url:
-        _, robots = get(f"https://{d}/robots.txt")
+        _, robots = get(f"{base}/robots.txt")
         m = re.search(r"(?im)^\s*sitemap:\s*(\S+)", robots or "")
-        url = m.group(1) if m else f"https://{d}/sitemap.xml"
+        url = m.group(1) if m else f"{base}/sitemap.xml"
+    if local:
+        url = on_base(url, base)
     code, smap = get(url)
     if code == 0:
         return 0, smap, [], 0
@@ -84,7 +121,7 @@ def sitemap_urls(d: str, explicit: str | None) -> tuple[int, str, list[str], int
     if "<sitemapindex" in smap:  # индекс карт: берём адреса из вложенных карт
         nested: list[str] = []
         for sub in urls[:50]:
-            c, s = get(sub)
+            c, s = get(on_base(sub, base) if local else sub)
             silent += c == 0
             nested += re.findall(r"<loc>\s*([^<\s]+)\s*</loc>", s) if c else []
         urls = nested
@@ -104,7 +141,7 @@ def main() -> int:
     ap.add_argument("--send", action="store_true", help="действительно отправить (без флага — только показать)")
     args = ap.parse_args()
 
-    domains = [a.replace("https://", "").replace("http://", "").strip("/") for a in args.domains]
+    domains = [a for a in args.domains if a.strip().strip("/")]
     if not domains or not args.key:
         ap.print_help()
         return 2
@@ -114,8 +151,12 @@ def main() -> int:
         return 2
 
     errors = 0
-    for d in domains:
-        code, body = get(f"https://{d}/{key}.txt")
+    for arg in domains:
+        base, d, local = target_of(arg)
+        if local:
+            print(f"{d}: локальный адрес — только проверка: файл ключа, карта, адреса. "
+                  "Отправлять — с боевого домена после выкладки")
+        code, body = get(f"{base}/{key}.txt")
         if code == 0:
             print(no_answer(d, f"/{key}.txt", body))
             errors += 1
@@ -132,12 +173,13 @@ def main() -> int:
             print(f"✗ {d}: /{key}.txt есть, но в нём не этот ключ — проверь --key и содержимое файла")
             errors += 1
             continue
-        code, err, urls, silent = sitemap_urls(d, args.sitemap)
+        code, err, urls, silent = sitemap_urls(base, args.sitemap, local)
         if code == 0:
             print(no_answer(d, "карты сайта", err))
             errors += 1
             continue
-        urls = [u for u in urls if re.match(rf"https?://(www\.)?{re.escape(d)}(/|$)", u)]
+        if not local:  # на локальном адресе в карте обычно боевой домен — показываем всё, что уйдёт после выкладки
+            urls = [u for u in urls if re.match(rf"https?://(www\.)?{re.escape(d)}(/|$)", u)]
         if not urls:
             why = f", вложенных карт не ответило: {silent} — повтори позже" if silent else ""
             print(f"✗ {d}: в карте сайта нет адресов этого домена (код {code}{why})")
@@ -151,6 +193,10 @@ def main() -> int:
         if len(urls) > 50:
             print(f"    … и ещё {len(urls) - 50}")
         if not args.send:
+            continue
+        if local:
+            print(f"  ✗ {d}: с локального адреса не отправляю — поисковики его не видят")
+            errors += 1
             continue
         payload = json.dumps({"host": d, "key": key, "keyLocation": f"https://{d}/{key}.txt",
                               "urlList": urls[:10000]}).encode()

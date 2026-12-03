@@ -33,9 +33,21 @@ canonical, Open Graph и noindex по коду (Next.js App Router — точн�
 Код выхода: 0 — нет ✗; 1 — есть ✗ (это находки на сайте, а не поломка скрипта — так и пишет последней строкой);
 2 — не указан ни домен, ни --local, ни флаг Telegram.
 
-Сколько ждёт: каждый запрос — до 10 секунд (--timeout), не ответил — ещё одна попытка. Проверка страниц карты (D8)
-идёт не дольше 5 минут (--max-time) и останавливается после 3 «нет ответа» подряд: что не успел — так и пишет.
-Два домена с картой на 20–30 страниц — обычно 2–3 минуты. Агенту: запускай с таймаутом команды 10 минут или в фоне.
+Решения владельца — файл .beseo/decisions.md (или --decisions ПУТЬ), строки вида
+    - E1 https://example.com/ — title «Example» на главных, решение владельца 19.11
+(ID пункта, адрес, домен или маска со * — или просто *, после тире — причина). Совпавшие находки не считаются в ✗ и !:
+вместо них одна строка «· [E1] решение владельца: … (N адр.)». Формат — knowledge/checklist/INDEX.md.
+
+Сравнение с прошлым разом: --json .beseo/scan-2026-12-05.json сохраняет итог (пункты, карта, title, canonical, robots
+страниц), --compare .beseo/scan-2026-11-28.json печатает в конце блок «что изменилось»: новые ✗ и !, закрытые,
+адреса карты, noindex, title, canonical, страницы, которые перестали отвечать 200.
+
+Сколько ждёт: каждый запрос — до 10 секунд (--timeout), не ответил — ещё одна попытка. Соединение, которое не
+установилось за 3 секунды, сразу заменяет новым (до 3 раз): сети и серверы иногда теряют отдельные соединения.
+К одному домену — до 6 запросов сразу (--workers, 1 — по одному). Проверка страниц карты (D8) идёт не дольше 5 минут
+(--max-time) и останавливается после 3 «нет ответа» подряд: что не успел — так и пишет. Два домена по 40–80 страниц
+в карте — обычно меньше минуты.
+Агенту: запускай с таймаутом команды 10 минут или в фоне. Порядок строк в отчёте одинаковый при любом --workers.
 Ход работы печатает в stderr строками «· …» — видно, даже когда вывод идёт в файл. Кодировку UTF-8 и вывод без
 задержки включает сам: PYTHONIOENCODING и python -u не нужны.
 
@@ -44,15 +56,22 @@ canonical, Open Graph и noindex по коду (Next.js App Router — точн�
 from __future__ import annotations
 
 import argparse
+import http.client
+import json
 import os
 import random
 import re
+import socket
 import string
 import sys
+import threading
 import time
 import urllib.error
 import urllib.request
 import urllib.robotparser
+from concurrent.futures import Future, ThreadPoolExecutor
+from datetime import datetime
+from fnmatch import fnmatchcase
 from html import unescape
 from urllib.parse import urlsplit
 
@@ -82,11 +101,24 @@ HOST_HEADER: str | None = None  # --host: каким доменом предст
 LOCAL_NETLOCS: set[str] = set()  # хост:порт локальных адресов — только им шлём чужой Host
 MAX_TIME = 300.0  # секунд на проверку страниц карты одного домена (--max-time)
 MAX_BODY = 5_000_000  # больше страницы не читаем
+WORKERS = 6  # запросов к одному домену одновременно (--workers); 1 — по одному, как раньше
+_POOL: ThreadPoolExecutor | None = None  # потоки для запросов; None — всё по очереди
+_PENDING: dict[tuple[str, str, int], Future] = {}  # запросы, отправленные заранее: (адрес, метод, попытки) → ответ
+_ERR_LOCK = threading.Lock()  # строки хода работы из разных потоков не перемешиваются
+
+DECISIONS: list[dict] = []  # решения владельца из .beseo/decisions.md: {"id", "pattern", "reason"}
+_OWNER: dict[tuple[str, int], list[str]] = {}  # (ID, № решения) → адреса, ждут строки «решение владельца»
+CUR_URL: str | None = None  # адрес, к которому относятся строки сайта (главная) — для решений и --json
+RECORDS: list[dict] = []  # все строки отчёта для --json: {"id", "sign", "text", "urls"}
+STATUS: dict[str, int] = {}  # код ответа каждой проверенной страницы карты (0 — нет ответа)
+SITEMAPS: dict[str, list[str]] = {}  # адреса карты по каждому проверенному адресу сайта
 
 
 def progress(text: str) -> None:
-    """Ход работы — в stderr, чтобы не мешать отчёту."""
-    print(f"· {text}", file=sys.stderr)
+    """Ход работы — в stderr, чтобы не мешать отчёту. Одной записью: потоки не рвут строку."""
+    with _ERR_LOCK:
+        sys.stderr.write(f"· {text}\n")
+        sys.stderr.flush()
 
 
 class _NoRedirect(urllib.request.HTTPRedirectHandler):
@@ -94,11 +126,81 @@ class _NoRedirect(urllib.request.HTTPRedirectHandler):
         return None
 
 
-_open = urllib.request.build_opener(_NoRedirect).open
+CONNECT_TIMEOUT = 3.0  # секунд на установку соединения; не соединилось — сразу новое (до CONNECT_TRIES раз)
+CONNECT_TRIES = 3
+
+
+def _quick_connect(address, timeout=None, source_address=None, *args, **kwargs):
+    """Соединение с сервером: ждём до 3 секунд, не вышло — новое соединение, до 3 раз. Часть серверов и сетей
+    теряет отдельные соединения: новое проходит за доли секунды, а старое висело бы весь --timeout.
+    Ответ сервера потом ждём полный --timeout. Отказ и ошибка DNS — сразу, без повторов."""
+    wait = min(CONNECT_TIMEOUT, timeout) if isinstance(timeout, (int, float)) else CONNECT_TIMEOUT
+    for left in range(CONNECT_TRIES - 1, -1, -1):
+        try:
+            sock = socket.create_connection(address, wait, source_address, *args, **kwargs)
+        except (socket.timeout, TimeoutError):
+            if not left:
+                raise
+            continue
+        sock.settimeout(timeout)
+        return sock
+
+
+class _HTTP(http.client.HTTPConnection):
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        self._create_connection = _quick_connect
+
+
+class _HTTPS(http.client.HTTPSConnection):
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        self._create_connection = _quick_connect
+
+
+class _HTTPHandler(urllib.request.HTTPHandler):
+    def http_open(self, req):
+        return self.do_open(_HTTP, req)
+
+
+class _HTTPSHandler(urllib.request.HTTPSHandler):
+    def https_open(self, req):
+        kw = {"context": self._context}
+        if getattr(self, "_check_hostname", None) is not None:  # Python 3.10–3.11
+            kw["check_hostname"] = self._check_hostname
+        return self.do_open(_HTTPS, req, **kw)
+
+
+_open = urllib.request.build_opener(_NoRedirect, _HTTPHandler, _HTTPSHandler).open
 
 
 def fetch(url: str, method: str = "GET", tries: int = 2) -> tuple[int, dict, str]:
-    """Возвращает (код, заголовки, тело). Код 0 — нет ответа (сеть, TLS, таймаут); тогда тело — текст ошибки."""
+    """Возвращает (код, заголовки, тело). Код 0 — нет ответа (сеть, TLS, таймаут); тогда тело — текст ошибки.
+    Запрос уже отправлен заранее (prefetch) — ждёт его ответ, а не шлёт второй."""
+    fut = _PENDING.get((url, method, tries))
+    if fut is not None:
+        return fut.result()
+    return _fetch(url, method, tries)
+
+
+def prefetch(reqs: list[tuple[str, str, int]]) -> None:
+    """Запросы, которые точно понадобятся, — сразу и параллельно. Разбор идёт потом по порядку через fetch(),
+    поэтому строки отчёта выходят в том же порядке, что и при --workers 1."""
+    if _POOL is None:
+        return
+    for key in reqs:
+        if key not in _PENDING:
+            _PENDING[key] = _POOL.submit(_fetch, *key)
+
+
+def run_all(fn, items: list) -> list:
+    """fn для каждого элемента — в потоках, если они есть; результаты в исходном порядке."""
+    if _POOL is None or len(items) < 2:
+        return [fn(x) for x in items]
+    return list(_POOL.map(fn, items))
+
+
+def _fetch(url: str, method: str = "GET", tries: int = 2) -> tuple[int, dict, str]:
     err = ""
     for attempt in range(tries):
         time.sleep(0.3 if attempt == 0 else 2.0 * attempt)  # бережно к своему же серверу
@@ -117,16 +219,114 @@ def fetch(url: str, method: str = "GET", tries: int = 2) -> tuple[int, dict, str
     return 0, {}, err
 
 
-def mark(sign: str, item: str, text: str) -> None:
+def mark(sign: str, item: str, text: str, url: str | None = None) -> None:
+    """Строка отчёта. url — к какому адресу она относится (по умолчанию — главная проверяемого сайта): по нему
+    ищется решение владельца; совпало — вместо ✗ или ! копится строка «решение владельца»."""
+    url = url or CUR_URL
+    if sign in ("✗", "!") and url and owner_take(item, [(sign, text, url)]) == []:
+        return
+    emit(sign, item, text, rows=[(sign, text, url)])
+
+
+def emit(sign: str, item: str, text: str, rows: list[tuple[str, str, str | None]] | None = None) -> None:
+    """Печать и счёт одной строки. rows — находки, из которых она собрана (для --json), по одной на адрес."""
     if sign in totals:
         totals[sign] += 1
+    for s, t, u in rows or [(sign, text, None)]:
+        RECORDS.append({"id": item, "sign": s, "text": t, "urls": [u] if u else []})
     if SHORT and sign in ("✓", "·"):
         return
     print(f"  {sign} [{item}] {text}")
 
 
+def mark_rows(item: str, rows: list[tuple], head: str = "", note: str = "") -> list[tuple]:
+    """Находки одного пункта по нескольким адресам — одной строкой с худшим знаком. Совпавшие с решением владельца
+    уходят в строку «решение владельца». Возвращает оставшиеся."""
+    rows = [r if len(r) == 3 else (r[0], r[1], None) for r in rows]
+    rest = owner_take(item, rows)
+    if rest:
+        emit(worst([s for s, _, _ in rest]), item, head.format(n=len(rest), note=note)
+             + short_list([t for _, t, _ in rest]), rows=rest)
+    return rest
+
+
+# ─── решения владельца (.beseo/decisions.md) ─────────────────────────────────
+
+_DECISION = re.compile(r"^\s*[-*+]\s+`?([A-Z]{1,3}\d{1,2})`?\s+`?<?([^\s`>]+)>?`?\s+[—–-]{1,2}\s+(\S.*?)\s*$")
+
+
+def load_decisions(path: str) -> int:
+    """Строки «- ID адрес — причина». Остальные строки файла (заголовки, пояснения) пропускает."""
+    try:
+        with open(path, encoding="utf-8-sig", errors="replace") as fh:
+            lines = fh.read().splitlines()
+    except OSError:
+        return -1
+    for line in lines:
+        m = _DECISION.match(line)
+        if m:
+            DECISIONS.append({"id": m.group(1), "pattern": m.group(2), "reason": m.group(3)})
+    return len(DECISIONS)
+
+
+def _split_pattern(pat: str) -> tuple[str, str]:
+    """Маска решения → (хост, путь). * — всё; /путь — на любом хосте; домен без пути — весь сайт."""
+    if pat == "*":
+        return "*", "*"
+    if pat.startswith("/"):
+        return "*", pat
+    rest = pat.split("://", 1)[1] if "://" in pat else pat
+    host, slash, path = rest.partition("/")
+    if not slash:
+        path = "*" if "://" not in pat else ""
+    path = "/" + path
+    return host.lower(), (path.rstrip("/") or "/") if "*" not in path else path
+
+
+def decision_for(item: str, url: str) -> int | None:
+    """Номер решения владельца для пункта и адреса или None. На локальном адресе сверяется только путь."""
+    try:
+        parts = urlsplit(url if "://" in url else "http://_" + url)
+        host, path = (parts.hostname or "").lower(), parts.path.rstrip("/") or "/"
+    except ValueError:
+        return None
+    local = parts.netloc.lower() in LOCAL_NETLOCS or host == "_"
+    for i, d in enumerate(DECISIONS):
+        if d["id"] != item:
+            continue
+        h, p = _split_pattern(d["pattern"])
+        if (local or fnmatchcase(host, h)) and fnmatchcase(path, p):
+            return i
+    return None
+
+
+def owner_take(item: str, rows: list[tuple[str, str, str | None]]) -> list[tuple[str, str, str | None]]:
+    """Убирает из находок те, что совпали с решением владельца (копит их адреса). Возвращает остальные."""
+    if not DECISIONS:
+        return rows
+    rest = []
+    for row in rows:
+        i = decision_for(item, row[2]) if row[2] else None
+        if i is None:
+            rest.append(row)
+        elif row[2] not in _OWNER.setdefault((item, i), []):
+            _OWNER[(item, i)].append(row[2])
+    return rest
+
+
+def owner_flush() -> None:
+    """Строки «решение владельца» за раздел: одна на пункт и решение, не считаются и видны и с --short."""
+    for (item, i), urls in _OWNER.items():
+        print(f"  · [{item}] решение владельца: {DECISIONS[i]['reason']} ({len(urls)} адр.)")
+        RECORDS.append({"id": item, "sign": "решение", "text": DECISIONS[i]["reason"], "urls": urls})
+    _OWNER.clear()
+
+
 def net_fail(items: str, url: str, err: str) -> None:
-    """Адрес не ответил (таймаут, обрыв, TLS): это не находка на сайте. Копим в блок «сеть», считаем как «?»."""
+    """Адрес не ответил (таймаут, обрыв, TLS): это не находка на сайте. Копим в блок «сеть», считаем как «?».
+    Тот же адрес по тем же пунктам второй раз не пишем (на него ссылаются несколько страниц)."""
+    if any(i == items and u == url for i, u, _ in NET):
+        return
     totals["?"] += 1
     NET.append((items, url, re.sub(r"\s+", " ", err or "нет ответа").strip()[:70]))
     progress(f"нет ответа: {url}")
@@ -243,6 +443,7 @@ def is_preview(url: str, own_hosts: set[str]) -> bool:
 
 def site_checks(arg: str, indexnow_key: str | None, max_pages: int, own_hosts: set[str], pages: dict) -> int:
     """Пункты по одному домену или локальному адресу. Возвращает, сколько страниц карты взято в проверку."""
+    global CUR_URL
     base, d, local = target_of(arg)
     if local:
         LOCAL_NETLOCS.add(urlsplit(base).netloc.lower())
@@ -251,8 +452,16 @@ def site_checks(arg: str, indexnow_key: str | None, max_pages: int, own_hosts: s
                           if local else ""))
     progress(f"{base}: главная, переадресации, robots.txt, карта сайта")
     home = f"{base}/"
+    CUR_URL = home
     hosts = own_hosts | ({d} | ({HOST_HEADER.lower()} if HOST_HEADER else set()) if local else set())
     hint = "" if HOST_HEADER else " Сайт выбирает версию по домену — добавь --host <боевой домен>."
+    junk = "beseo-check-" + "".join(random.choices(string.ascii_lowercase + string.digits, k=10))
+    bare = d[4:] if d.startswith("www.") else d
+    # независимые запросы — сразу все; ответы разбираются ниже по порядку
+    prefetch([(f"{base}/robots.txt", "GET", 2), (f"{base}/{junk}", "GET", 1), (f"{base}/llms.txt", "GET", 1)]
+             + ([] if local else [(f"http://{d}/", "GET", 1), (f"https://www.{bare}/", "GET", 1),
+                                  (f"https://{bare}/", "HEAD", 1)])
+             + ([(f"{base}/{indexnow_key}.txt", "GET", 2)] if indexnow_key else []))
 
     # D1, D2, D3 — robots.txt
     code, _, robots = fetch(f"{base}/robots.txt")
@@ -289,6 +498,10 @@ def site_checks(arg: str, indexnow_key: str | None, max_pages: int, own_hosts: s
             mark("·", "D3", f"не упомянуты явно: {', '.join(unnamed)} — пускаются по общему правилу, это нормально")
         else:
             mark("✓", "D3", "AI-поисковики упомянуты явно и пущены")
+    sitemap_url = has_map.group(1) if has_map else f"{base}/sitemap.xml"
+    if local:
+        sitemap_url = to_base(sitemap_url, base)
+    prefetch([(sitemap_url, "GET", 2)])
 
     # C1 — http → https, C2 — один хост: www или без (только на боевом домене)
     if local:
@@ -308,7 +521,6 @@ def site_checks(arg: str, indexnow_key: str | None, max_pages: int, own_hosts: s
         else:
             mark("!", "C1", f"http://{d}/ → {code} {loc}".rstrip() + " — проверь вручную")
 
-        bare = d[4:] if d.startswith("www.") else d
         code_w, hw, err_w = fetch(f"https://www.{bare}/", tries=1)
         code_b, hb, err_b = fetch(f"https://{bare}/", "HEAD", tries=1)
         if code_w in (301, 308) and bare in hw.get("location", "") and "www." not in hw.get("location", ""):
@@ -323,7 +535,6 @@ def site_checks(arg: str, indexnow_key: str | None, max_pages: int, own_hosts: s
             mark("!", "C2", f"www.{bare} → {code_w}, {bare} → {code_b} — выбери один адрес и переадресуй второй (301)")
 
     # C4 — случайный адрес отдаёт 404
-    junk = "beseo-check-" + "".join(random.choices(string.ascii_lowercase + string.digits, k=10))
     code, h, err = fetch(f"{base}/{junk}", tries=1)
     if code == 0:
         net_fail("C4", f"{base}/{junk}", err)
@@ -335,15 +546,13 @@ def site_checks(arg: str, indexnow_key: str | None, max_pages: int, own_hosts: s
         mark("!", "C4", f"несуществующий адрес → {code} {h.get('location', '')}".rstrip())
 
     # D7 — карта сайта
-    sitemap_url = has_map.group(1) if has_map else f"{base}/sitemap.xml"
-    if local:
-        sitemap_url = to_base(sitemap_url, base)
     code, _, smap = fetch(sitemap_url)
     urls = re.findall(r"<loc>\s*([^<\s]+)\s*</loc>", smap) if code else []
     if "<sitemapindex" in smap:  # индекс карт: берём адреса из вложенных карт
         nested = []
-        for sub in urls[:20]:
-            sub = to_base(sub, base) if local else sub
+        subs = [to_base(sub, base) if local else sub for sub in urls[:20]]
+        prefetch([(sub, "GET", 2) for sub in subs])
+        for sub in subs:
             c, _, s = fetch(sub)
             if c == 0:
                 net_fail("D7", sub, s)
@@ -355,43 +564,60 @@ def site_checks(arg: str, indexnow_key: str | None, max_pages: int, own_hosts: s
         mark("!", "D7", f"на этом адресе карта пустая ({sitemap_url}) — страницы карты не проверить." + hint)
     else:
         mark("✓" if code == 200 and urls else "✗", "D7", f"карта сайта {code}: {len(urls)} адресов ({sitemap_url})")
+    if code:
+        SITEMAPS[base] = list(urls)
     bad_hosts = [u for u in urls if is_preview(u, hosts)]
     if bad_hosts:
-        mark("✗", "C6", "в карте адреса localhost или превью: " + short_list(bad_hosts))
+        mark_rows("C6", [("✗", u, u) for u in bad_hosts], head="в карте адреса localhost или превью: ")
     if len(urls) > max_pages:
         mark("·", "D7", f"проверю первые {max_pages} из {len(urls)} (флаг --max-pages)")
 
-    # D8 — каждая страница карты отвечает 200 без перехода
+    # D8 — каждая страница карты отвечает 200 без перехода. Запросы идут в WORKERS потоков; стоп по времени и после
+    # 3 «нет ответа» подряд (по порядку ответов) проверяется перед каждым запросом, разбор — по порядку карты.
     broken = []
     todo = [to_base(u, base) for u in urls[:max_pages]] if local else urls[:max_pages]
-    started, silent, done, quiet, stopped = time.monotonic(), 0, 0, 0, ""
+    started, quiet = time.monotonic(), 0
+    state = {"silent": 0, "done": 0, "stopped": ""}
+    lock = threading.Lock()
     if todo:
         progress(f"{base}: страницы карты — {len(todo)} шт., до {int(MAX_TIME)} с")
-    for u in todo:
-        if time.monotonic() - started > MAX_TIME:
-            stopped = f"за {int(MAX_TIME)} с не успел — запусти с --max-time 600 или --max-pages 50"
-            break
-        if silent >= 3:
-            stopped = "3 страницы подряд без ответа — сайт не отвечает или режет частые запросы, остальные не проверял"
-            break
-        done += 1
-        if done % 20 == 0:
-            progress(f"{base}: страницы карты {done}/{len(todo)}")
-        code, hdrs, html = fetch(u)
+
+    def visit(u: str) -> tuple[int, dict, str] | None:
+        with lock:
+            if not state["stopped"] and time.monotonic() - started > MAX_TIME:
+                state["stopped"] = f"за {int(MAX_TIME)} с не успел — запусти с --max-time 600 или --max-pages 50"
+            elif not state["stopped"] and state["silent"] >= 3:
+                state["stopped"] = ("3 страницы подряд без ответа — сайт не отвечает или режет частые запросы, "
+                                    "остальные не проверял")
+            if state["stopped"]:
+                return None
+            state["done"] += 1
+            n = state["done"]
+        if n % 20 == 0:
+            progress(f"{base}: страницы карты {n}/{len(todo)}")
+        res = fetch(u)
+        with lock:
+            state["silent"] = state["silent"] + 1 if res[0] == 0 else 0
+        return res
+
+    for u, res in zip(todo, run_all(visit, todo)):
+        if res is None:  # не дошла очередь: стоп по времени или по тишине
+            continue
+        code, hdrs, html = res
+        STATUS[u] = code
         if code == 0:
-            silent += 1
             quiet += 1
             net_fail("D8", u, html)
             continue
-        silent = 0
         if code != 200:
-            broken.append(f"{u} → {code} {hdrs.get('location', '')}".rstrip())
+            broken.append(("✗", f"{u} → {code} {hdrs.get('location', '')}".rstrip(), u))
             continue
         pages[u] = parse(html)
         pages[u]["x_robots"] = hdrs.get("x-robots-tag", "")
         pages[u]["local"] = local
+    done, stopped = state["done"], state["stopped"]
     if broken:
-        mark("✗", "D8", "в карте не 200: " + short_list(broken))
+        mark_rows("D8", broken, head="в карте не 200: ")
     if quiet or stopped:
         mark("?", "D8", f"проверено {done - quiet} из {len(todo)} страниц карты, без ответа {quiet}"
                         + (f"; {stopped}" if stopped else "")
@@ -419,6 +645,7 @@ def site_checks(arg: str, indexnow_key: str | None, max_pages: int, own_hosts: s
     else:
         mark("·", "L3", f"/llms.txt → {code}" + (" — есть" if code == 200 and llms.strip()
                                                  else " — необязательно: Google и Яндекс его не используют"))
+    owner_flush()
     return len(todo)
 
 
@@ -430,9 +657,15 @@ def page_checks(pages: dict, own_hosts: set[str], todo: int) -> None:
     print(f"\nстраницы из карты: разобрано {len(pages)} из {todo}"
           + (" (остальные — не 200, см. D8, или не ответили, см. блок «сеть»)" if len(pages) < todo else ""))
     quiet: set[str] = set()  # пункты, где часть адресов не ответила: «✓ все» по ним не пишем
+    global CUR_URL
+    CUR_URL = None  # у каждой находки ниже свой адрес
     local_hreflang = False
-    found: dict[str, list[tuple[str, str]]] = {k: [] for k in
-                                               ("B1", "B5", "E1", "E2", "E3", "E4", "AC1", "G1", "C6", "F1", "F3")}
+    found: dict[str, list[tuple[str, str, str]]] = {k: [] for k in
+                                                    ("B1", "B5", "E1", "E2", "E3", "E4", "AC1", "G1", "C6", "F1", "F3")}
+    # F3: адреса других языковых версий, которых нет среди страниц карты, — запросить сразу, параллельно
+    prefetch([(v, "GET", 2) for u, p in pages.items() if not p.get("synthetic") and not p.get("local")
+              for k, v in p["alt"].items()
+              if k.lower() != "x-default" and v.rstrip("/") != u.rstrip("/") and v not in pages])
 
     titles: dict[str, list[str]] = {}
     descs: dict[str, list[str]] = {}
@@ -469,73 +702,73 @@ def page_checks(pages: dict, own_hosts: set[str], todo: int) -> None:
             continue
         # B1 — текст в HTML без JavaScript
         if p["words"] < 30:
-            found["B1"].append(("✗", f"{u}: {p['words']} слов (поисковик видит пустую страницу)"))
+            found["B1"].append(("✗", f"{u}: {p['words']} слов (поисковик видит пустую страницу)", u))
         elif p["words"] < 80:
-            found["B1"].append(("!", f"{u}: {p['words']} слов"))
+            found["B1"].append(("!", f"{u}: {p['words']} слов", u))
         # B5 — noindex
         if "noindex" in p["robots"].lower() or "noindex" in p["x_robots"].lower():
-            found["B5"].append(("✗", f"{u}: noindex"))
+            found["B5"].append(("✗", f"{u}: noindex", u))
         # E1 — title (длина — ориентир, не лимит)
         if not p["title"]:
-            found["E1"].append(("✗", f"{u}: нет title"))
+            found["E1"].append(("✗", f"{u}: нет title", u))
         else:
             if is_generic_title(p["title"]):
-                found["E1"].append(("✗", f"{u}: title «{p['title']}» — шаблонный, не говорит, о чём страница"))
+                found["E1"].append(("✗", f"{u}: title «{p['title']}» — шаблонный, не говорит, о чём страница", u))
             else:
                 dups, langs = same_text(titles, p["title"], u, p)
                 if dups:
-                    found["E1"].append(("!", f"{u}: такой же title ещё на {dups} стр. этого сайта"))
+                    found["E1"].append(("!", f"{u}: такой же title ещё на {dups} стр. этого сайта", u))
                 if langs:
                     lang_same_title.append(u)
             if len(p["title"]) > 60:
-                found["E1"].append(("!", f"{u}: {len(p['title'])} зн. (ориентир, не лимит)"))
+                found["E1"].append(("!", f"{u}: {len(p['title'])} зн. (ориентир, не лимит)", u))
         # E2 — description
         if not p["description"]:
-            found["E2"].append(("✗", f"{u}: нет description"))
+            found["E2"].append(("✗", f"{u}: нет description", u))
         else:
             dups, _ = same_text(descs, p["description"], u, p)
             if dups:
-                found["E2"].append(("!", f"{u}: такое же description ещё на {dups} стр. этого сайта"))
+                found["E2"].append(("!", f"{u}: такое же description ещё на {dups} стр. этого сайта", u))
             if len(p["description"]) > 160:
-                found["E2"].append(("!", f"{u}: {len(p['description'])} зн. (ориентир, не лимит)"))
+                found["E2"].append(("!", f"{u}: {len(p['description'])} зн. (ориентир, не лимит)", u))
         # E3 — canonical на саму себя
         can = p["canonical"]
         if can is None:
-            found["E3"].append(("!", f"{u}: нет canonical"))
+            found["E3"].append(("!", f"{u}: нет canonical", u))
         elif not can.startswith("http"):
-            found["E3"].append(("!", f"{u}: canonical не полный адрес ({can})"))
+            found["E3"].append(("!", f"{u}: canonical не полный адрес ({can})", u))
         elif (_path_of(can) != _path_of(u)) if p.get("local") else (can.rstrip("/") != u.rstrip("/")):
-            found["E3"].append(("✗", f"{u}: canonical → {can}"))
+            found["E3"].append(("✗", f"{u}: canonical → {can}", u))
         # E4 — lang и viewport
         if not p["lang"]:
-            found["E4"].append(("✗", f"{u}: нет <html lang>"))
+            found["E4"].append(("✗", f"{u}: нет <html lang>", u))
         if p["viewport"] is None:
-            found["E4"].append(("!", f"{u}: нет meta viewport"))
+            found["E4"].append(("!", f"{u}: нет meta viewport", u))
         # AC1 — один h1 (доступность, не SEO)
         if p["h1"] != 1:
-            found["AC1"].append(("!", f"{u}: h1 — {p['h1']}"))
+            found["AC1"].append(("!", f"{u}: h1 — {p['h1']}", u))
         # G1 — og:image полным адресом
         if not p["og_image"]:
-            found["G1"].append(("!", f"{u}: нет og:image (некрасивое превью в мессенджерах)"))
+            found["G1"].append(("!", f"{u}: нет og:image (некрасивое превью в мессенджерах)", u))
         elif not p["og_image"].startswith("http"):
-            found["G1"].append(("!", f"{u}: og:image не полный адрес ({p['og_image']})"))
+            found["G1"].append(("!", f"{u}: og:image не полный адрес ({p['og_image']})", u))
         # C6 — localhost и превью в canonical и og:url
         hosts = own_hosts | ({host_of(u)} if p.get("local") else set())
         for label, val in (("canonical", can), ("og:url", p["og_url"])):
             if val and is_preview(val, hosts):
-                found["C6"].append(("✗", f"{u}: {label} → {val}"))
+                found["C6"].append(("✗", f"{u}: {label} → {val}", u))
         # F1, F3 — hreflang
         if p["alt"]:
             if not any(k.lower() == "x-default" for k in p["alt"]):
-                found["F1"].append(("!", f"{u}: нет x-default"))
+                found["F1"].append(("!", f"{u}: нет x-default", u))
             own = {k: v for k, v in p["alt"].items() if k.lower() != "x-default"}
             if p.get("local"):  # на локальном адресе — только ссылка на себя по пути; взаимность — на боевом
                 local_hreflang = True
                 if _path_of(u) not in {_path_of(v) for v in own.values()}:
-                    found["F1"].append(("✗", f"{u}: hreflang не ссылается на саму страницу"))
+                    found["F1"].append(("✗", f"{u}: hreflang не ссылается на саму страницу", u))
                 continue
             if u not in own.values() and u.rstrip("/") not in {v.rstrip("/") for v in own.values()}:
-                found["F1"].append(("✗", f"{u}: hreflang не ссылается на саму страницу"))
+                found["F1"].append(("✗", f"{u}: hreflang не ссылается на саму страницу", u))
             for lang, other_url in own.items():
                 if other_url.rstrip("/") == u.rstrip("/"):
                     continue
@@ -547,11 +780,11 @@ def page_checks(pages: dict, own_hosts: set[str], todo: int) -> None:
                         quiet |= {"F1", "F3"}
                         continue
                     if code != 200:
-                        found["F3"].append(("✗", f"{u}: hreflang {lang} → {other_url} отвечает {code}"))
+                        found["F3"].append(("✗", f"{u}: hreflang {lang} → {other_url} отвечает {code}", u))
                         continue
                     other = pages[other_url] = {**parse(html), "x_robots": "", "synthetic": True}
                 if other["alt"] != p["alt"]:
-                    found["F1"].append(("✗", f"{u}: hreflang не взаимный с {other_url}"))
+                    found["F1"].append(("✗", f"{u}: hreflang не взаимный с {other_url}", u))
 
     ok_text = {
         "B1": "текст есть в HTML без JavaScript", "B5": "noindex нет", "E1": "title есть и разные",
@@ -577,13 +810,16 @@ def page_checks(pages: dict, own_hosts: set[str], todo: int) -> None:
              + (f", типы: {', '.join(types[:8])}" if types else "")
              + (f"; нет на: {short_list(no_ld)}" if no_ld else "")
              + " — какая разметка нужна какой странице, смотрит агент по H1–H7")
+    lang_same_title = [u for _, _, u in owner_take("E1", [("·", u, u) for u in lang_same_title])]
     if lang_same_title:
         mark("·", "E1", f"у языковых версий одинаковый title ({short_list(lang_same_title)}) — это не дубль; "
                         "title на языке страницы обычно лучше в поиске, если это не решение владельца")
+    owner_flush()
 
 
 def report_found(found: dict, ok_text: dict, skip: tuple = (), quiet: set = frozenset(),
                  scope: str = "все страницы") -> None:
+    """По пункту: ✓ «все», если находок нет; иначе одна строка с худшим знаком. Находки — (знак, текст, адрес)."""
     for item, rows in found.items():
         if item in skip:
             continue
@@ -592,7 +828,7 @@ def report_found(found: dict, ok_text: dict, skip: tuple = (), quiet: set = froz
                 mark("✓", item, f"{ok_text[item]}: {scope}")
             continue
         note = " — доступность, не SEO" if item == "AC1" else ""
-        mark(worst([s for s, _ in rows]), item, f"замечаний — {len(rows)}{note}: " + short_list([t for _, t in rows]))
+        mark_rows(item, rows, head="замечаний — {n}{note}: ", note=note)
 
 
 # ─── по коду: сайт ещё не выложен (--local) ──────────────────────────────────
@@ -1104,7 +1340,7 @@ def local_checks(root: str) -> None:
     if base and is_preview(base, set()):
         mark("✗", "C6", f"metadataBase → {base}: canonical и og:url уйдут на localhost или превью")
 
-    found: dict[str, list[tuple[str, str]]] = {k: [] for k in ("B5", "E1", "E2", "E3", "E4", "AC1", "G1", "C6")}
+    found: dict[str, list[tuple]] = {k: [] for k in ("B5", "E1", "E2", "E3", "E4", "AC1", "G1", "C6")}
     pages: list[tuple[str, dict]] = []
     kind = ""
     pdir = next((os.path.join(root, d) for d in ("pages", "src/pages") if os.path.isdir(os.path.join(root, d))), None)
@@ -1117,24 +1353,24 @@ def local_checks(root: str) -> None:
             r = resolve_next(p)
             r["file"] = p["file"]
             pages.append((p["route"], r))
-            where = f"{p['route']} ({p['file']})"
+            where, path = f"{p['route']} ({p['file']})", p["route"]
             route_n = p["route"].rstrip("/") or "/"
             can = r["canonical"]
             if r["canonical_from"] and r["canonical_from"] != "page":
                 layout_canon.add(r["canonical_from"])
             if can is None:
-                found["E3"].append(("!", f"{where}: нет canonical"))
+                found["E3"].append(("!", f"{where}: нет canonical", path))
             elif can != "(выражение)" and "[" not in route_n and _path_of(can) != route_n:
                 why = f" — унаследован из {r['canonical_from']}" if r["canonical_from"] != "page" else ""
-                found["E3"].append(("✗", f"{where}: canonical → {can}{why}"))
+                found["E3"].append(("✗", f"{where}: canonical → {can}{why}", path))
             if r["og_url"] and is_preview(r["og_url"], own_hosts):
-                found["C6"].append(("✗", f"{where}: og:url → {r['og_url']}"))
+                found["C6"].append(("✗", f"{where}: og:url → {r['og_url']}", path))
             if not r["og_image"]:
-                found["G1"].append(("!", f"{where}: нет og:image (ни openGraph.images, ни файла opengraph-image)"))
+                found["G1"].append(("!", f"{where}: нет og:image (ни openGraph.images, ни файла opengraph-image)", path))
             if r["noindex"]:
-                found["B5"].append(("✗", f"{where}: noindex в metadata.robots"))
+                found["B5"].append(("✗", f"{where}: noindex в metadata.robots", path))
             if r["h1"] != 1:
-                found["AC1"].append(("!", f"{where}: h1 в файле страницы — {r['h1']} (может жить в компоненте)"))
+                found["AC1"].append(("!", f"{where}: h1 в файле страницы — {r['h1']} (может жить в компоненте)", path))
         if layout_canon:
             mark("✗", "NX4", f"canonical задан в {', '.join(sorted(layout_canon))} — его унаследуют все страницы "
                              "без своего canonical. Перенеси в каждую страницу")
@@ -1149,11 +1385,11 @@ def local_checks(root: str) -> None:
         for route, r in pages:
             where = f"{route} ({r['file']})"
             if not r["canonical"]:
-                found["E3"].append(("!", f"{where}: canonical в файле не видно (может быть в общем компоненте)"))
+                found["E3"].append(("!", f"{where}: canonical в файле не видно (может быть в общем компоненте)", route))
             if not r["og_image"]:
-                found["G1"].append(("!", f"{where}: og:image в файле не видно"))
+                found["G1"].append(("!", f"{where}: og:image в файле не видно", route))
             if r["noindex"]:
-                found["B5"].append(("✗", f"{where}: noindex"))
+                found["B5"].append(("✗", f"{where}: noindex", route))
     else:
         kind = "HTML-файлы"
         for rel_dir in ("", "public", "static", "src"):
@@ -1165,24 +1401,25 @@ def local_checks(root: str) -> None:
                     continue
                 pr = parse(_read(os.path.join(d, f)))
                 route = _rel(os.path.join(d, f), root)
+                upath = "/" + re.sub(r"(^|/)index$", "", f.rsplit(".", 1)[0])  # путь на сайте — для решений владельца
                 pages.append((route, {"title": pr["title"], "title_own": pr["title"], "description": pr["description"],
-                                      "dynamic": False, "file": route}))
+                                      "dynamic": False, "file": route, "path": upath}))
                 if not pr["lang"]:
-                    found["E4"].append(("✗", f"{route}: нет <html lang>"))
+                    found["E4"].append(("✗", f"{route}: нет <html lang>", upath))
                 if pr["viewport"] is None:
-                    found["E4"].append(("!", f"{route}: нет meta viewport"))
+                    found["E4"].append(("!", f"{route}: нет meta viewport", upath))
                 if pr["canonical"] is None:
-                    found["E3"].append(("!", f"{route}: нет canonical"))
+                    found["E3"].append(("!", f"{route}: нет canonical", upath))
                 elif is_preview(pr["canonical"], own_hosts):
-                    found["C6"].append(("✗", f"{route}: canonical → {pr['canonical']}"))
+                    found["C6"].append(("✗", f"{route}: canonical → {pr['canonical']}", upath))
                 if pr["og_url"] and is_preview(pr["og_url"], own_hosts):
-                    found["C6"].append(("✗", f"{route}: og:url → {pr['og_url']}"))
+                    found["C6"].append(("✗", f"{route}: og:url → {pr['og_url']}", upath))
                 if not pr["og_image"]:
-                    found["G1"].append(("!", f"{route}: нет og:image"))
+                    found["G1"].append(("!", f"{route}: нет og:image", upath))
                 if "noindex" in pr["robots"].lower():
-                    found["B5"].append(("✗", f"{route}: noindex"))
+                    found["B5"].append(("✗", f"{route}: noindex", upath))
                 if pr["h1"] != 1:
-                    found["AC1"].append(("!", f"{route}: h1 — {pr['h1']}"))
+                    found["AC1"].append(("!", f"{route}: h1 — {pr['h1']}", upath))
 
     if not pages and server[0]:
         mark("?", "A1", f"страницы собирает сервер ({server[0]}) — проверка по коду здесь не применима, нули в итоге "
@@ -1201,26 +1438,27 @@ def local_checks(root: str) -> None:
                 descs.setdefault(r["description"], []).append(route)
         for route, r in pages:
             where = f"{route} ({r['file']})" if r.get("file") and r["file"] != route else route
+            path = r.get("path", route)  # путь на сайте — для решений владельца
             miss = "!" if r.get("dynamic") or r.get("soft") else "✗"
             hint = f" — {DYN}" if r.get("dynamic") else (" в файле (может быть в общем компоненте)" if r.get("soft") else "")
             t = r.get("title")
             if not t:
-                found["E1"].append((miss, f"{where}: нет title{hint}"))
+                found["E1"].append((miss, f"{where}: нет title{hint}", path))
             else:
                 if is_generic_title(t) or is_generic_title(r.get("title_own")):
-                    found["E1"].append(("✗", f"{where}: title «{t}» — шаблонный, не говорит, о чём страница"))
+                    found["E1"].append(("✗", f"{where}: title «{t}» — шаблонный, не говорит, о чём страница", path))
                 elif len(titles.get(t, [])) > 1:
-                    found["E1"].append(("!", f"{where}: такой же title ещё на {len(titles[t]) - 1} стр."))
+                    found["E1"].append(("!", f"{where}: такой же title ещё на {len(titles[t]) - 1} стр.", path))
                 if len(t) > 60:
-                    found["E1"].append(("!", f"{where}: {len(t)} зн. (ориентир, не лимит)"))
+                    found["E1"].append(("!", f"{where}: {len(t)} зн. (ориентир, не лимит)", path))
             dsc = r.get("description")
             if not dsc:
-                found["E2"].append((miss, f"{where}: нет description{hint}"))
+                found["E2"].append((miss, f"{where}: нет description{hint}", path))
             else:
                 if len(descs.get(dsc, [])) > 1:
-                    found["E2"].append(("!", f"{where}: такое же description ещё на {len(descs[dsc]) - 1} стр."))
+                    found["E2"].append(("!", f"{where}: такое же description ещё на {len(descs[dsc]) - 1} стр.", path))
                 if len(dsc) > 160:
-                    found["E2"].append(("!", f"{where}: {len(dsc)} зн. (ориентир, не лимит)"))
+                    found["E2"].append(("!", f"{where}: {len(dsc)} зн. (ориентир, не лимит)", path))
         print(f"\nстраницы в коде ({kind}): {len(pages)}")
         ok_text = {
             "B5": "noindex нет", "E1": "title есть, свой и разный", "E2": "description есть и разные",
@@ -1229,6 +1467,7 @@ def local_checks(root: str) -> None:
             "C6": "нет localhost и превью в canonical и og:url",
         }
         report_found(found, ok_text)
+        owner_flush()
     mark("·", "M1", "это проверка по коду. Ответ каждой страницы карты, 404 и текст без JavaScript — запусти сайт у "
                     "себя и проверь check_site.py http://localhost:<порт>; переходы http→https и www и скорость — "
                     "только на боевом: check_site.py <домен>")
@@ -1237,7 +1476,9 @@ def local_checks(root: str) -> None:
 # ─── Telegram ────────────────────────────────────────────────────────────────
 
 def tg_bot(username: str) -> None:
+    global CUR_URL
     username = username.lstrip("@")
+    CUR_URL = f"https://t.me/{username}"
     print(f"\nt.me/{username}")
     code, _, html = fetch(f"https://t.me/{username}")
     if code == 0:
@@ -1259,7 +1500,9 @@ def tg_bot(username: str) -> None:
 
 
 def tg_channel(name: str) -> None:
+    global CUR_URL
     name = name.lstrip("@")
+    CUR_URL = f"https://t.me/s/{name}"
     print(f"\nt.me/s/{name}")
     code, h, html = fetch(f"https://t.me/s/{name}")
     posts = len(re.findall(r"tgme_widget_message_wrap", html)) if code else 0
@@ -1274,7 +1517,9 @@ def tg_channel(name: str) -> None:
 
 
 def miniapp_host(host: str) -> None:
+    global CUR_URL
     host = host.replace("https://", "").replace("http://", "").strip("/")
+    CUR_URL = f"https://{host}/"
     print(f"\n{host} (Mini App)")
     code, h, html = fetch(f"https://{host}/")
     if code == 0:
@@ -1289,10 +1534,138 @@ def miniapp_host(host: str) -> None:
         mark("!", "TG7", f"{host} → {code}, нет X-Robots-Tag: noindex — страницы Mini App могут попасть в поиск")
 
 
+# ─── итог в файл (--json) и сравнение с прошлым разом (--compare) ────────────
+
+def snapshot(domains: list[str], local_root: str | None, pages: dict) -> dict:
+    """Итог прогона для следующего сравнения: пункты с адресами, карта, мета страниц, коды ответа."""
+    return {
+        "beseo_check_site": 1,
+        "date": datetime.now().isoformat(timespec="seconds"),
+        "domains": domains,
+        "local": os.path.abspath(local_root) if local_root else None,
+        "totals": dict(totals),
+        "items": RECORDS,
+        "sitemap": SITEMAPS,
+        "status": STATUS,
+        "pages": {u: {k: p.get(k) for k in ("title", "description", "canonical", "robots", "x_robots")}
+                  for u, p in pages.items() if not p.get("synthetic")},
+        "net": [{"items": i, "url": u, "error": e} for i, u, e in NET],
+    }
+
+
+def load_snapshot(path: str) -> tuple[dict | None, str]:
+    try:
+        with open(path, encoding="utf-8") as fh:
+            data = json.load(fh)
+    except (OSError, ValueError) as e:
+        return None, str(e)[:80]
+    if not isinstance(data, dict) or "items" not in data:
+        return None, "это не итог check_site.py --json"
+    return data, ""
+
+
+def _problems(snap: dict) -> dict[tuple[str, str], dict]:
+    """(ID, адрес) → находка ✗ или ! (без адреса — пункт целиком)."""
+    out = {}
+    for r in snap.get("items", []):
+        if r.get("sign") in ("✗", "!"):
+            for u in r.get("urls") or [""]:
+                key = (r["id"], u)
+                if key not in out or r["sign"] == "✗":
+                    out[key] = r
+    return out
+
+
+def _noindex(p: dict) -> bool:
+    return "noindex" in f"{p.get('robots') or ''} {p.get('x_robots') or ''}".lower()
+
+
+def print_compare(old: dict, path: str, new: dict) -> None:
+    """Блок «что изменилось» — не считается в итоге."""
+    when = old.get("date", "?")
+    try:
+        when = datetime.fromisoformat(when).strftime("%d.%m.%Y %H:%M")
+    except (TypeError, ValueError):
+        pass
+    print(f"\n═══ что изменилось с {when} ({os.path.basename(path)})")
+    if old.get("domains") != new.get("domains") or old.get("local") != new.get("local"):
+        print(f"  · проверяли другое: было {', '.join(old.get('domains') or []) or old.get('local') or '—'}, "
+              f"сейчас {', '.join(new.get('domains') or []) or new.get('local') or '—'} — сравниваю, что совпадает")
+    ot, nt = old.get("totals", {}), new["totals"]
+    print("  итог был: " + "   ".join(f"{s} {ot.get(s, 0)}" for s in ("✓", "!", "✗", "?"))
+          + "  →  стал: " + "   ".join(f"{s} {nt.get(s, 0)}" for s in ("✓", "!", "✗", "?")))
+    old_p, new_p = _problems(old), _problems(new)
+    owner = {(r["id"], u) for r in new["items"] if r.get("sign") == "решение" for u in r.get("urls") or [""]}
+    ok = {(r["id"], u) for r in new["items"] if r.get("sign") in ("✓", "·") for u in r.get("urls") or []}
+    evaluated = {r["id"] for r in new["items"] if r.get("sign") in ("✓", "·", "✗", "!")}
+    homes = {u for r in new["items"] for u in r.get("urls") or [] if u.endswith("/") and urlsplit(u).path == "/"}
+    st_old, st_new = old.get("status", {}), new["status"]
+    changed = False
+
+    fresh = [(k, r) for k, r in new_p.items()
+             if k not in old_p or (r["sign"] == "✗" and old_p[k]["sign"] == "!")]
+    if fresh:
+        changed = True
+        print(f"  новые ✗ и !: {len(fresh)}")
+        for (item, _), r in fresh[:SHOW_MAX * 2]:
+            print(f"    {r['sign']} [{item}] {r['text']}")
+        if len(fresh) > SHOW_MAX * 2:
+            print(f"    … и ещё {len(fresh) - SHOW_MAX * 2}")
+
+    def closed(key: tuple[str, str]) -> bool:
+        item, url = key
+        if key in new_p or key in owner:
+            return False
+        if url in st_new:  # страница карты: закрыто, только если она снова проверена
+            return st_new[url] == 200 and (item == "D8" or (item in evaluated and url in new["pages"]))
+        return url in homes and key in ok  # пункт сайта целиком: теперь ✓ или ·
+
+    gone = [(k, r) for k, r in old_p.items() if closed(k)]
+    if gone:
+        changed = True
+        print(f"  закрыто: {len(gone)}")
+        for (item, _), r in gone[:SHOW_MAX * 2]:
+            print(f"    ✓ [{item}] было: {r['text']}")
+        if len(gone) > SHOW_MAX * 2:
+            print(f"    … и ещё {len(gone) - SHOW_MAX * 2}")
+
+    for base, urls in new["sitemap"].items():
+        before = old.get("sitemap", {}).get(base)
+        if before is None:
+            continue
+        lost, added = [u for u in before if u not in urls], [u for u in urls if u not in before]
+        if lost or added:
+            changed = True
+            print(f"  карта {base}: " + "; ".join(
+                part for part in (f"пропали {len(lost)} — {short_list(lost)}" if lost else "",
+                                  f"появились {len(added)} — {short_list(added)}" if added else "") if part))
+
+    noindex, titles, canon = [], [], []
+    for u, p in new["pages"].items():
+        q = old.get("pages", {}).get(u)
+        if q is None:
+            continue
+        if _noindex(p) and not _noindex(q):
+            noindex.append(u)
+        if (p.get("title") or "") != (q.get("title") or ""):
+            titles.append(f"{u}: «{q.get('title') or '—'}» → «{p.get('title') or '—'}»")
+        if (p.get("canonical") or "") != (q.get("canonical") or ""):
+            canon.append(f"{u}: {q.get('canonical') or '—'} → {p.get('canonical') or '—'}")
+    down = [f"{u} → {'нет ответа (сеть, перепроверь)' if c == 0 else c}"
+            for u, c in st_new.items() if c != 200 and st_old.get(u) == 200]
+    for label, rows in (("появился noindex", noindex), ("сменился title", titles), ("сменился canonical", canon),
+                        ("перестали отвечать 200", down)):
+        if rows:
+            changed = True
+            print(f"  {label}: {len(rows)} — {short_list(rows)}")
+    if not changed:
+        print("  без изменений: новых ✗ и ! нет, карта, title, canonical и ответы страниц те же")
+
+
 # ─── запуск ──────────────────────────────────────────────────────────────────
 
 def main() -> int:
-    global SHORT, TIMEOUT, MAX_TIME, HOST_HEADER
+    global SHORT, TIMEOUT, MAX_TIME, HOST_HEADER, WORKERS, _POOL
     ap = argparse.ArgumentParser(
         prog="check_site.py",
         description="BeSEO: живая проверка SEO сайта и карточек Telegram; до выкладки — по сайту, запущенному у тебя "
@@ -1321,21 +1694,42 @@ def main() -> int:
     ap.add_argument("--tg-bot", metavar="USERNAME", help="бот: имя и короткое описание на t.me (TG1, TG3)")
     ap.add_argument("--tg-channel", metavar="NAME", help="канал: публичная лента t.me/s/NAME (TG5)")
     ap.add_argument("--miniapp-host", metavar="HOST", help="хост Mini App: заголовок X-Robots-Tag: noindex (TG7)")
+    ap.add_argument("--workers", type=int, default=WORKERS, metavar="N",
+                    help=f"сколько запросов к одному домену сразу, 1–6 (по умолчанию {WORKERS}; 1 — по одному). "
+                         "Порядок строк в отчёте от этого не зависит")
+    ap.add_argument("--decisions", metavar="ПУТЬ",
+                    help="файл решений владельца (по умолчанию .beseo/decisions.md в текущей папке, если есть): "
+                         "совпавшие находки не считаются в ✗ и !, а идут строкой «решение владельца»")
+    ap.add_argument("--json", metavar="ПУТЬ", dest="json_out",
+                    help="сохранить итог в файл для следующего сравнения, например .beseo/scan-2026-12-05.json")
+    ap.add_argument("--compare", metavar="ПРОШЛЫЙ.json",
+                    help="сравнить с итогом прошлого прогона (--json) и в конце напечатать, что изменилось")
     args = ap.parse_args()
     SHORT = args.short
     HOST_HEADER = (args.host or "").replace("https://", "").replace("http://", "").strip("/") or None
     TIMEOUT, MAX_TIME = max(1.0, args.timeout), max(10.0, args.max_time)
+    WORKERS = min(6, max(1, args.workers))
 
     domains = [a.strip() for a in args.domains if a.strip().strip("/")]
     if not domains and not args.local and not (args.tg_bot or args.tg_channel or args.miniapp_host):
         ap.print_help()
         return 2
 
+    dec_path = args.decisions or os.path.join(".beseo", "decisions.md")
+    if args.decisions or os.path.isfile(dec_path):
+        n = load_decisions(dec_path)
+        progress(f"решения владельца: файл {dec_path} не найден — проверяю без него" if n < 0
+                 else f"решения владельца: {dec_path} — строк {n}")
+    old, old_err = load_snapshot(args.compare) if args.compare else (None, "")  # до записи: файл может быть тем же
+    if WORKERS > 1:
+        _POOL = ThreadPoolExecutor(max_workers=WORKERS, thread_name_prefix="beseo")
+
     if args.local:
         print("═══ SEO по коду")
         local_checks(args.local)
 
     page_line = ""
+    pages: dict[str, dict] = {}
     if domains:
         print("═══ SEO")
         own_hosts = set()
@@ -1344,7 +1738,6 @@ def main() -> int:
             if not local:
                 bare = d[4:] if d.startswith("www.") else d
                 own_hosts |= {bare, f"www.{bare}"}
-        pages: dict[str, dict] = {}
         todo = 0
         for a in domains:
             todo += site_checks(a, args.indexnow_key, max(1, args.max_pages), own_hosts, pages)
@@ -1362,6 +1755,9 @@ def main() -> int:
             tg_channel(args.tg_channel)
         if args.miniapp_host:
             miniapp_host(args.miniapp_host)
+        owner_flush()
+    if _POOL is not None:
+        _POOL.shutdown(wait=False, cancel_futures=True)
 
     if NET:
         print(f"\n═══ сеть: адресов без ответа — {len(NET)} (таймаут или обрыв связи; это не находка на сайте)")
@@ -1376,6 +1772,25 @@ def main() -> int:
         print("  Опять не ответил, а в браузере сайт открывается — возможно, твоя сеть не достаёт до сервера "
               "(провайдер, VPN, страна). Запусти с другой машины, скрипту нужен только Python: "
               "ssh <сервер> 'python3 - <домен> --short' < check_site.py")
+    snap = snapshot(domains, args.local, pages) if (args.json_out or args.compare) else None
+    if args.compare:
+        if old is None:
+            print(f"\n═══ что изменилось: не прочитал {args.compare} ({old_err}) — сравнивать не с чем")
+        else:
+            print_compare(old, args.compare, snap)
+    if args.json_out:
+        try:
+            folder = os.path.dirname(os.path.abspath(args.json_out))
+            if not os.path.isdir(folder):
+                os.makedirs(folder)
+                if os.path.basename(folder) == ".beseo":  # как и вся папка BeSEO: в git не попадает
+                    with open(os.path.join(folder, ".gitignore"), "w", encoding="utf-8") as fh:
+                        fh.write("*\n")
+            with open(args.json_out, "w", encoding="utf-8") as fh:
+                json.dump(snap, fh, ensure_ascii=False, indent=1)
+            progress(f"итог сохранён: {args.json_out}")
+        except OSError as e:
+            print(f"\n  ? итог не сохранил в {args.json_out}: {e}")
     print(f"\nитог: ✓ {totals['✓']}   ! {totals['!']}   ✗ {totals['✗']}   ? {totals['?']} (не проверено){page_line}"
           "   (пункты — knowledge/checklist/INDEX.md)")
     if totals["✗"]:
