@@ -57,7 +57,14 @@
 - **Как исправить:** Lighthouse CI с порогами ([../tools.md](../tools.md)).
 - **Источник:** исследование.
 
+### I10 · Окна и анимации не закрывают текст · средне · агент
+- **Кто:** агент находит, ты решаешь, что оставить.
+- **Как проверить:** по коду — окна, которые открываются сами при входе или через несколько секунд: подписка на рассылку, скидка, «установи приложение», чат-виджет на весь экран (`useEffect(() => setOpen(true)`, `setTimeout(` рядом с `open`/`show`, `showModal()`, библиотеки попапов); анимации, из-за которых текст первого экрана появляется не сразу. Вживую — открыть главную и 2–3 страницы с телефона (I8): текст виден сразу, ничего не надо закрывать.
+- **Как исправить:** вместо окна на весь экран — небольшой баннер сверху или снизу; окно — только по нажатию. Не переадресовывать на отдельную страницу ради согласия или подписки. Блоки, которые ничего не сообщают, — убрать. Обязательные по закону окна (баннер cookie, проверка возраста) можно, но тоже небольшие (I6).
+- **Источник:** De4NL84sOmF; Google, interstitials and dialogs.
+
 ## Источники
 - Google, Core Web Vitals: https://developers.google.com/search/docs/appearance/core-web-vitals
 - Google, индексирование мобильной версии: https://developers.google.com/search/docs/crawling-indexing/mobile/mobile-sites-mobile-first-indexing
 - PageSpeed Insights: https://pagespeed.web.dev
+- Google, окна и всплывающие диалоги: https://developers.google.com/search/docs/appearance/avoid-intrusive-interstitials

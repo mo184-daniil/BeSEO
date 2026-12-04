@@ -73,7 +73,7 @@ from concurrent.futures import Future, ThreadPoolExecutor
 from datetime import datetime
 from fnmatch import fnmatchcase
 from html import unescape
-from urllib.parse import urlsplit
+from urllib.parse import urljoin, urlsplit
 
 for _stream in (sys.stdout, sys.stderr):  # консоль Windows по умолчанию не печатает ✓ и ═; построчно — прогресс виден
     if hasattr(_stream, "reconfigure"):
@@ -735,10 +735,18 @@ def page_checks(pages: dict, own_hosts: set[str], todo: int) -> None:
         can = p["canonical"]
         if can is None:
             found["E3"].append(("!", f"{u}: нет canonical", u))
-        elif not can.startswith("http"):
+        elif can.startswith("(") or "${" in can:   # по коду: адрес собирается выражением — сверить нельзя
             found["E3"].append(("!", f"{u}: canonical не полный адрес ({can})", u))
-        elif (_path_of(can) != _path_of(u)) if p.get("local") else (can.rstrip("/") != u.rstrip("/")):
-            found["E3"].append(("✗", f"{u}: canonical → {can}", u))
+        else:
+            # относительный canonical («/», «/pricing») браузер и робот достраивают от адреса страницы;
+            # «/» на каждой странице = «все страницы — копии главной», это ✗, а не «неполный адрес»
+            full = urljoin(u, can)
+            same = (_path_of(full) == _path_of(u)) if p.get("local") else (full.rstrip("/") == u.rstrip("/"))
+            if not same:
+                rel = "" if can.startswith("http") else f" — относительный адрес, робот поймёт как {full}"
+                found["E3"].append(("✗", f"{u}: canonical → {can}{rel}", u))
+            elif not can.startswith("http"):
+                found["E3"].append(("!", f"{u}: canonical не полный адрес ({can})", u))
         # E4 — lang и viewport
         if not p["lang"]:
             found["E4"].append(("✗", f"{u}: нет <html lang>", u))

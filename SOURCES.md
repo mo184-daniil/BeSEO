@@ -10,6 +10,7 @@
 |---|---|---|---|
 | `Dbm-8pRsqdl` | Google Search Console показывает соцсети: подключить профили | Жаворонков Кирилл (@zhavoronkov.ks) | [открыть](https://www.instagram.com/p/Dbm-8pRsqdl/) |
 | `Dd6GTxNx1pS` | SEO-чек-лист для вайбкод-сайта: 20 пунктов и 7 ловушек | Ika / «Просто про ИИ, деньги и историю» | [открыть](https://www.instagram.com/reel/Dd6GTxNx1pS/) |
+| `De4NL84sOmF` | Три ошибки ИИ-сайтов: canonical «/», непонятный title, лишние окна и анимации | anna_ai_promotion | [открыть](https://www.instagram.com/reel/De4NL84sOmF/) |
 | `DfCFnGSDZ0J` | Пять SEO-навыков для Claude Code: аудит, ИИ-поиск, schema, страницы из шаблона, блог | Юрий Слепнёв (@yurii_yurii86) | [открыть](https://www.instagram.com/reel/DfCFnGSDZ0J/) |
 | `DfNIU0IoPzL` | SEO для вайбкод-сайта: рендер, мета-теги, sitemap, вебмастера, скорость, контент | Алексеев / «ИИ-дирижер» | [открыть](https://www.instagram.com/p/DfNIU0IoPzL/) |
 | `DfbxFTrjwJV` | Топ-5 SEO-навыков для Claude по установкам + claude-seo | Антон Павлов (@pavlov_way) | [открыть](https://www.instagram.com/reel/DfbxFTrjwJV/) |

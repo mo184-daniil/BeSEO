@@ -57,6 +57,14 @@ class Basic(unittest.TestCase):
         self.assertTrue(lines_with(r.stdout, "· [E1] у языковых версий одинаковый title", "/ru/", "/en/"))
         self.assertTrue(lines_with(r.stdout, "✓ [F1]", "взаимность — на боевом"))
 
+    def test_relative_canonical_slash_points_to_home(self):
+        with SiteServer("rel_canonical") as s:
+            r = check(s.base)
+        self.assertEqual(r.returncode, 1, r.stdout)
+        self.assertTrue(lines_with(r.stdout, "/a: canonical → /", "относительный адрес", "робот поймёт как"), r.stdout)
+        self.assertTrue(lines_with(r.stdout, "/b: canonical → /"), r.stdout)
+        self.assertTrue(lines_with(r.stdout, "canonical не полный адрес (/)"), "главная с «/» — только «неполный адрес»")
+
     def test_host_header(self):
         with SiteServer("by_host") as s:
             plain = check(s.base)
