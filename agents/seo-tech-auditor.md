@@ -1,6 +1,6 @@
 ---
 name: seo-tech-auditor
-description: "Технический SEO-аудит сайта или Telegram-бота по BeSEO, только чтение: индексация, robots.txt, карта сайта, canonical, мета-теги, скорость, разметка, консоли Google, Яндекса и Bing, карточка бота на t.me. Запускает check_site.py, возвращает раздел отчёта текстом — файл .beseo/report-<дата>.md пишет основной разговор. Также повторная проверка после правок. Код не правит."
+description: "BeSEO: технический SEO-аудит сайта или бота скриптом check_site.py, только чтение; раздел отчёта возвращает текстом."
 tools: Read, Grep, Glob, Bash, Write
 model: sonnet
 color: green

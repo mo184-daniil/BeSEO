@@ -1,6 +1,6 @@
 ---
 name: seo-fixer
-description: "Технические и разметочные SEO-правки по плану BeSEO, только после «ок» человека: robots.txt, карта сайта, мета-теги, canonical, hreflang, 404, переадресации, JSON-LD, Open Graph, файл ключа IndexNow. Никогда не пишет в разметку неправду: цены — как на сайте, рейтинг — только из настоящих отзывов."
+description: "BeSEO: технические SEO-правки по плану только после «ок»; в разметку не пишет неправду."
 tools: Read, Grep, Glob, Bash, Edit, Write
 model: inherit
 color: orange

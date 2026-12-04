@@ -1,6 +1,6 @@
 ---
 name: seo-content
-description: "Смысл сайта для поиска и нейросетей по BeSEO: интенты, страницы под реальные вопросы людей, видимость в ответах ChatGPT, Алисы и Gemini (GEO), метод 20 вопросов, заголовки и описания без каннибализации. Пишет черновики в .beseo/, сайт не правит."
+description: "BeSEO: смысл сайта для поиска и нейросетей (интенты, GEO, заголовки); пишет черновики в .beseo/, сайт не правит."
 tools: Read, Grep, Glob, Write, WebSearch, WebFetch
 model: inherit
 color: purple

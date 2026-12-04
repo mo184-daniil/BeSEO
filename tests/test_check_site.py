@@ -111,6 +111,15 @@ class Local(unittest.TestCase):
         self.assertTrue(lines_with(r.stdout, "✓ [D7] sitemap.xml: 4 адресов"))
         self.assertIn("страницы в коде (HTML-файлы): 4", r.stdout)
 
+    def test_nested_static_pages_and_relative_canonical(self):
+        """public/pricing/index.html тоже страница; canonical «/» на ней — «я копия главной» (✗), «/blog/» на /blog — «!»."""
+        r = check("--local", os.path.join(FIXTURES, "sites", "nested"))
+        self.assertIn("страницы в коде (HTML-файлы): 3", r.stdout)
+        self.assertIn("public/pricing/index.html: canonical → / — относительный адрес, робот поймёт как /, а страница /pricing",
+                      r.stdout)
+        self.assertIn("public/blog/index.html: canonical не полный адрес (/blog/)", r.stdout)
+        self.assertNotIn("public/blog/index.html: canonical → ", r.stdout)
+
     def test_server_side_robots_and_sitemap(self):
         r = check("--local", os.path.join(FIXTURES, "projects", "fastapi_app"))
         self.assertEqual(r.returncode, 0, r.stdout)

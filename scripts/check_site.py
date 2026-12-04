@@ -899,6 +899,24 @@ def server_site(root: str) -> tuple[str | None, dict[str, str]]:
     return fw, routes
 
 
+def local_html_files(root: str) -> list[tuple[str, str]]:
+    """HTML-страницы статического сайта: (папка, путь внутри неё). Корень проекта — только верхний уровень,
+    public/, static/, src/ — со вложенными папками (pricing/index.html), без служебных и файлов подтверждения консолей."""
+    out = []
+    for rel_dir in ("", "public", "static", "src"):
+        d = os.path.join(root, rel_dir)
+        if not os.path.isdir(d):
+            continue
+        for dirpath, dirnames, filenames in os.walk(d):
+            dirnames[:] = sorted(x for x in dirnames if x not in LOCAL_SKIP and not x.startswith(".")) if rel_dir else []
+            for f in sorted(filenames):
+                if f.endswith((".html", ".htm")) and not re.match(r"(google[0-9a-f]+|yandex_[0-9a-f]+)\.html$", f):
+                    out.append((d, os.path.relpath(os.path.join(dirpath, f), d)))
+            if len(out) > 2000:
+                return out
+    return out
+
+
 def is_generic_title(title: str | None) -> bool:
     return bool(title) and title.strip().lower() in GENERIC_TITLES
 
@@ -1400,34 +1418,43 @@ def local_checks(root: str) -> None:
                 found["B5"].append(("✗", f"{where}: noindex", route))
     else:
         kind = "HTML-файлы"
-        for rel_dir in ("", "public", "static", "src"):
-            d = os.path.join(root, rel_dir)
-            if not os.path.isdir(d):
-                continue
-            for f in sorted(os.listdir(d)):
-                if not f.endswith((".html", ".htm")) or re.match(r"(google[0-9a-f]+|yandex_[0-9a-f]+)\.html$", f):
-                    continue
-                pr = parse(_read(os.path.join(d, f)))
-                route = _rel(os.path.join(d, f), root)
-                upath = "/" + re.sub(r"(^|/)index$", "", f.rsplit(".", 1)[0])  # путь на сайте — для решений владельца
-                pages.append((route, {"title": pr["title"], "title_own": pr["title"], "description": pr["description"],
-                                      "dynamic": False, "file": route, "path": upath}))
-                if not pr["lang"]:
-                    found["E4"].append(("✗", f"{route}: нет <html lang>", upath))
-                if pr["viewport"] is None:
-                    found["E4"].append(("!", f"{route}: нет meta viewport", upath))
-                if pr["canonical"] is None:
-                    found["E3"].append(("!", f"{route}: нет canonical", upath))
-                elif is_preview(pr["canonical"], own_hosts):
-                    found["C6"].append(("✗", f"{route}: canonical → {pr['canonical']}", upath))
-                if pr["og_url"] and is_preview(pr["og_url"], own_hosts):
-                    found["C6"].append(("✗", f"{route}: og:url → {pr['og_url']}", upath))
-                if not pr["og_image"]:
-                    found["G1"].append(("!", f"{route}: нет og:image", upath))
-                if "noindex" in pr["robots"].lower():
-                    found["B5"].append(("✗", f"{route}: noindex", upath))
-                if pr["h1"] != 1:
-                    found["AC1"].append(("!", f"{route}: h1 — {pr['h1']}", upath))
+        for d, rel in local_html_files(root):
+            pr = parse(_read(os.path.join(d, rel)))
+            route = _rel(os.path.join(d, rel), root)
+            stem = re.sub(r"(^|/)index$", "", rel.replace("\\", "/").rsplit(".", 1)[0])
+            upath = "/" + stem  # путь на сайте — для решений владельца
+            page_url = "https://site.invalid" + upath + ("/" if stem and rel.endswith(("index.html", "index.htm")) else "")
+            pages.append((route, {"title": pr["title"], "title_own": pr["title"], "description": pr["description"],
+                                  "dynamic": False, "file": route, "path": upath}))
+            if not pr["lang"]:
+                found["E4"].append(("✗", f"{route}: нет <html lang>", upath))
+            if pr["viewport"] is None:
+                found["E4"].append(("!", f"{route}: нет meta viewport", upath))
+            can = pr["canonical"]
+            if can is None:
+                found["E3"].append(("!", f"{route}: нет canonical", upath))
+            elif is_preview(can, own_hosts):
+                found["C6"].append(("✗", f"{route}: canonical → {can}", upath))
+            elif can.startswith("(") or "{{" in can or "${" in can:  # шаблон: адрес подставит сборка — сверить нельзя
+                found["E3"].append(("!", f"{route}: canonical собирается шаблоном ({can}) — проверь после выкладки", upath))
+            elif not can.startswith("http"):
+                # относительный canonical робот достраивает от адреса страницы: «/» на /pricing/ = «я копия главной»
+                full = urljoin(page_url, can)
+                if _path_of(full) != _path_of(page_url):
+                    found["E3"].append(("✗", f"{route}: canonical → {can} — относительный адрес, робот поймёт как "
+                                              f"{_path_of(full)}, а страница {upath}", upath))
+                else:
+                    found["E3"].append(("!", f"{route}: canonical не полный адрес ({can})", upath))
+            elif _path_of(can) != _path_of(page_url):
+                found["E3"].append(("✗", f"{route}: canonical → {can}, а страница {upath}", upath))
+            if pr["og_url"] and is_preview(pr["og_url"], own_hosts):
+                found["C6"].append(("✗", f"{route}: og:url → {pr['og_url']}", upath))
+            if not pr["og_image"]:
+                found["G1"].append(("!", f"{route}: нет og:image", upath))
+            if "noindex" in pr["robots"].lower():
+                found["B5"].append(("✗", f"{route}: noindex", upath))
+            if pr["h1"] != 1:
+                found["AC1"].append(("!", f"{route}: h1 — {pr['h1']}", upath))
 
     if not pages and server[0]:
         mark("?", "A1", f"страницы собирает сервер ({server[0]}) — проверка по коду здесь не применима, нули в итоге "
