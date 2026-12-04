@@ -4,7 +4,7 @@
 
 ### B1 · Текст есть в HTML без JavaScript (и в справке, и в блоге) · важно · скрипт
 - **Кто:** агент.
-- **Как проверить:** `python scripts/check_site.py example.com` — строка `[B1] в HTML N слов` (меньше 30 — ✗, меньше 80 — !; пороги — эвристика). Вручную: `curl -sL -A "Mozilla/5.0 (compatible; GPTBot/1.0)" https://example.com/` — в ответе виден текст страницы, а не пустой `<div id="root">`.
+- **Как проверить:** `python scripts/check_site.py example.com` — строка `[B1] в HTML N слов` (меньше 30 — ✗, меньше 80 — !; пороги — эвристика). У проекта свой порог тонкой страницы — строка `- порог слов: 150` в `.beseo/decisions.md` или флаг `--min-words 150`. Вручную: `curl -sL -A "Mozilla/5.0 (compatible; GPTBot/1.0)" https://example.com/` — в ответе виден текст страницы, а не пустой `<div id="root">`.
 - **Как исправить:** серверная отрисовка (Next.js, Astro) или пререндер при сборке (B2). Всё, что должно находиться в поиске (справка, блог, страницы под запросы), отдаёт сервер. Приложение за логином может остаться SPA.
 - **Источник:** Dd6GTxNx1pS Л2, DfNIU0IoPzL; Google, JavaScript SEO; Vercel, 12.2024 (боты ChatGPT, Claude, Perplexity не выполняют JS).
 

@@ -37,6 +37,7 @@ canonical, Open Graph и noindex по коду (Next.js App Router — точн�
     - E1 https://example.com/ — title «Example» на главных, решение владельца 19.11
 (ID пункта, адрес, домен или маска со * — или просто *, после тире — причина). Совпавшие находки не считаются в ✗ и !:
 вместо них одна строка «· [E1] решение владельца: … (N адр.)». Формат — knowledge/checklist/INDEX.md.
+Строка «- порог слов: 150» — свой порог «мало текста» для B1 вместо 80 (флаг --min-words важнее).
 
 Сравнение с прошлым разом: --json .beseo/scan-2026-12-05.json сохраняет итог (пункты, карта, title, canonical, robots
 страниц), --compare .beseo/scan-2026-11-28.json печатает в конце блок «что изменилось»: новые ✗ и !, закрытые,
@@ -102,6 +103,8 @@ LOCAL_NETLOCS: set[str] = set()  # хост:порт локальных адре
 MAX_TIME = 300.0  # секунд на проверку страниц карты одного домена (--max-time)
 MAX_BODY = 5_000_000  # больше страницы не читаем
 WORKERS = 6  # запросов к одному домену одновременно (--workers); 1 — по одному, как раньше
+MIN_WORDS = 80  # меньше — «!» в B1; свой порог проекта — --min-words или строка «- порог слов: 150» в decisions.md
+MIN_WORDS_SRC = ""  # откуда взят порог, если он не по умолчанию
 _POOL: ThreadPoolExecutor | None = None  # потоки для запросов; None — всё по очереди
 _PENDING: dict[tuple[str, str, int], Future] = {}  # запросы, отправленные заранее: (адрес, метод, попытки) → ответ
 _ERR_LOCK = threading.Lock()  # строки хода работы из разных потоков не перемешиваются
@@ -253,10 +256,12 @@ def mark_rows(item: str, rows: list[tuple], head: str = "", note: str = "") -> l
 # ─── решения владельца (.beseo/decisions.md) ─────────────────────────────────
 
 _DECISION = re.compile(r"^\s*[-*+]\s+`?([A-Z]{1,3}\d{1,2})`?\s+`?<?([^\s`>]+)>?`?\s+[—–-]{1,2}\s+(\S.*?)\s*$")
+_MIN_WORDS_LINE = re.compile(r"^\s*[-*+]\s+порог слов\s*:?\s*(\d{1,5})\b", re.I)
 
 
 def load_decisions(path: str) -> int:
-    """Строки «- ID адрес — причина». Остальные строки файла (заголовки, пояснения) пропускает."""
+    """Строки «- ID адрес — причина» и «- порог слов: 150». Остальные строки (заголовки, пояснения) пропускает."""
+    global MIN_WORDS, MIN_WORDS_SRC
     try:
         with open(path, encoding="utf-8-sig", errors="replace") as fh:
             lines = fh.read().splitlines()
@@ -266,6 +271,9 @@ def load_decisions(path: str) -> int:
         m = _DECISION.match(line)
         if m:
             DECISIONS.append({"id": m.group(1), "pattern": m.group(2), "reason": m.group(3)})
+        w = _MIN_WORDS_LINE.match(line)
+        if w and not MIN_WORDS_SRC:  # флаг --min-words важнее файла
+            MIN_WORDS, MIN_WORDS_SRC = max(31, int(w.group(1))), os.path.basename(path)
     return len(DECISIONS)
 
 
@@ -703,8 +711,9 @@ def page_checks(pages: dict, own_hosts: set[str], todo: int) -> None:
         # B1 — текст в HTML без JavaScript
         if p["words"] < 30:
             found["B1"].append(("✗", f"{u}: {p['words']} слов (поисковик видит пустую страницу)", u))
-        elif p["words"] < 80:
-            found["B1"].append(("!", f"{u}: {p['words']} слов", u))
+        elif p["words"] < MIN_WORDS:
+            note = f" (порог проекта {MIN_WORDS}, {MIN_WORDS_SRC})" if MIN_WORDS_SRC else ""
+            found["B1"].append(("!", f"{u}: {p['words']} слов{note}", u))
         # B5 — noindex
         if "noindex" in p["robots"].lower() or "noindex" in p["x_robots"].lower():
             found["B5"].append(("✗", f"{u}: noindex", u))
@@ -1418,6 +1427,7 @@ def local_checks(root: str) -> None:
                 found["B5"].append(("✗", f"{where}: noindex", route))
     else:
         kind = "HTML-файлы"
+        found["B1"] = []  # готовый HTML: слова видны и без запуска сайта (у Next и других — только на запущенном)
         for d, rel in local_html_files(root):
             pr = parse(_read(os.path.join(d, rel)))
             route = _rel(os.path.join(d, rel), root)
@@ -1455,6 +1465,12 @@ def local_checks(root: str) -> None:
                 found["B5"].append(("✗", f"{route}: noindex", upath))
             if pr["h1"] != 1:
                 found["AC1"].append(("!", f"{route}: h1 — {pr['h1']}", upath))
+            if pr["words"] < 30:
+                found["B1"].append(("✗", f"{route}: {pr['words']} слов в HTML (пустая страница или текст "
+                                          "подставляет JavaScript)", upath))
+            elif pr["words"] < MIN_WORDS:
+                note = f" (порог проекта {MIN_WORDS}, {MIN_WORDS_SRC})" if MIN_WORDS_SRC else ""
+                found["B1"].append(("!", f"{route}: {pr['words']} слов{note}", upath))
 
     if not pages and server[0]:
         mark("?", "A1", f"страницы собирает сервер ({server[0]}) — проверка по коду здесь не применима, нули в итоге "
@@ -1500,6 +1516,7 @@ def local_checks(root: str) -> None:
             "E3": "canonical на себя", "E4": "<html lang> есть" + (", viewport Next ставит сам" if app else ""),
             "AC1": "один h1 в файле страницы (доступность, не SEO)", "G1": "og:image задан",
             "C6": "нет localhost и превью в canonical и og:url",
+            "B1": f"текст есть в HTML (от {MIN_WORDS} слов)",
         }
         report_found(found, ok_text)
         owner_flush()
@@ -1700,7 +1717,7 @@ def print_compare(old: dict, path: str, new: dict) -> None:
 # ─── запуск ──────────────────────────────────────────────────────────────────
 
 def main() -> int:
-    global SHORT, TIMEOUT, MAX_TIME, HOST_HEADER, WORKERS, _POOL
+    global SHORT, TIMEOUT, MAX_TIME, HOST_HEADER, WORKERS, _POOL, MIN_WORDS, MIN_WORDS_SRC
     ap = argparse.ArgumentParser(
         prog="check_site.py",
         description="BeSEO: живая проверка SEO сайта и карточек Telegram; до выкладки — по сайту, запущенному у тебя "
@@ -1735,6 +1752,9 @@ def main() -> int:
     ap.add_argument("--decisions", metavar="ПУТЬ",
                     help="файл решений владельца (по умолчанию .beseo/decisions.md в текущей папке, если есть): "
                          "совпавшие находки не считаются в ✗ и !, а идут строкой «решение владельца»")
+    ap.add_argument("--min-words", type=int, metavar="N",
+                    help="свой порог «мало текста» (B1 «!», по умолчанию 80; меньше 30 — всегда ✗). Без флага берётся "
+                         "строка «- порог слов: 150» из файла решений, если она там есть")
     ap.add_argument("--json", metavar="ПУТЬ", dest="json_out",
                     help="сохранить итог в файл для следующего сравнения, например .beseo/scan-2026-12-05.json")
     ap.add_argument("--compare", metavar="ПРОШЛЫЙ.json",
@@ -1744,6 +1764,8 @@ def main() -> int:
     HOST_HEADER = (args.host or "").replace("https://", "").replace("http://", "").strip("/") or None
     TIMEOUT, MAX_TIME = max(1.0, args.timeout), max(10.0, args.max_time)
     WORKERS = min(6, max(1, args.workers))
+    if args.min_words:
+        MIN_WORDS, MIN_WORDS_SRC = max(31, args.min_words), "--min-words"
 
     domains = [a.strip() for a in args.domains if a.strip().strip("/")]
     if not domains and not args.local and not (args.tg_bot or args.tg_channel or args.miniapp_host):
@@ -1753,8 +1775,9 @@ def main() -> int:
     dec_path = args.decisions or os.path.join(".beseo", "decisions.md")
     if args.decisions or os.path.isfile(dec_path):
         n = load_decisions(dec_path)
+        own = f"; порог слов {MIN_WORDS} ({MIN_WORDS_SRC})" if MIN_WORDS_SRC else ""
         progress(f"решения владельца: файл {dec_path} не найден — проверяю без него" if n < 0
-                 else f"решения владельца: {dec_path} — строк {n}")
+                 else f"решения владельца: {dec_path} — строк {n}{own}")
     old, old_err = load_snapshot(args.compare) if args.compare else (None, "")  # до записи: файл может быть тем же
     if WORKERS > 1:
         _POOL = ThreadPoolExecutor(max_workers=WORKERS, thread_name_prefix="beseo")
@@ -1804,6 +1827,13 @@ def main() -> int:
             print("  Отказ в подключении: сайт по этому адресу не запущен или порт другой — запусти его и повтори.")
         print("  Пункты в скобках по этим адресам не проверены. Повтори позже той же командой; "
               "сайт медленный — добавь --timeout 20.")
+        retry = list(dict.fromkeys(u for _, u, _ in NET if u.startswith(("http://", "https://"))))[:30]
+        if retry:
+            quoted = " ".join("'" + u.replace("'", "%27") + "'" for u in retry)
+            print("  Перепроверить только эти адреса с другой машины (сервер, VPN), без передачи скрипта — "
+                  "одна команда bash, в ответ код и адрес:")
+            print(f"    for u in {quoted}; do curl -s -o /dev/null -m 20 -w '%{{http_code}} %{{url_effective}}\\n' "
+                  "\"$u\"; done")
         print("  Опять не ответил, а в браузере сайт открывается — возможно, твоя сеть не достаёт до сервера "
               "(провайдер, VPN, страна). Запусти с другой машины, скрипту нужен только Python: "
               "ssh <сервер> 'python3 - <домен> --short' < check_site.py")

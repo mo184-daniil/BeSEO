@@ -65,6 +65,12 @@ class Basic(unittest.TestCase):
         self.assertTrue(lines_with(r.stdout, "/b: canonical → /"), r.stdout)
         self.assertTrue(lines_with(r.stdout, "canonical не полный адрес (/)"), "главная с «/» — только «неполный адрес»")
 
+    def test_own_min_words_threshold(self):
+        with SiteServer("basic") as s:
+            r = check(s.base, "--min-words", "5000")
+        self.assertTrue(lines_with(r.stdout, "! [B1]", "порог проекта 5000, --min-words"), r.stdout)
+        self.assertFalse(lines_with(r.stdout, "✗ [B1]"), "меньше 30 слов — ✗, остальное — только «!»")
+
     def test_host_header(self):
         with SiteServer("by_host") as s:
             plain = check(s.base)
@@ -88,6 +94,9 @@ class Network(unittest.TestCase):
         self.assertIn("3 страницы подряд без ответа", d8[0])
         self.assertIn("═══ сеть: адресов без ответа", r.stdout)
         self.assertLess(took, 40, "после серии «нет ответа» остальные страницы не ждёт")
+        retry = lines_with(r.stdout, "for u in '", "curl -s -o /dev/null", "%{http_code}")
+        self.assertTrue(retry, "команда, чтобы перепроверить только эти адреса с другой машины")
+        self.assertIn(s.base, retry[0])
 
     def test_workers_same_output_and_parallel(self):
         with SiteServer("paced") as s:
@@ -120,6 +129,13 @@ class Local(unittest.TestCase):
         self.assertIn("public/blog/index.html: canonical не полный адрес (/blog/)", r.stdout)
         self.assertNotIn("public/blog/index.html: canonical → ", r.stdout)
 
+    def test_words_in_static_html(self):
+        """Готовые HTML-файлы: слова считаются и по коду (B1), свой порог проекта работает и здесь."""
+        r = check("--local", os.path.join(FIXTURES, "sites", "basic"))
+        self.assertTrue(lines_with(r.stdout, "✓ [B1] текст есть в HTML"), r.stdout)
+        r = check("--local", os.path.join(FIXTURES, "sites", "basic"), "--min-words", "5000")
+        self.assertTrue(lines_with(r.stdout, "! [B1]", "порог проекта 5000"), r.stdout)
+
     def test_server_side_robots_and_sitemap(self):
         r = check("--local", os.path.join(FIXTURES, "projects", "fastapi_app"))
         self.assertEqual(r.returncode, 0, r.stdout)
@@ -151,6 +167,13 @@ class Decisions(unittest.TestCase):
         self.assertTrue(lines_with(r.stdout, "! [E1] замечаний — 1", "/b:"), r.stdout)
         self.assertTrue(lines_with(r.stdout, "· [E1] решение владельца: только /a, решение владельца (1 адр.)"),
                         "строка решения видна и с --short")
+
+    def test_min_words_from_decisions_file_and_flag_wins(self):
+        text = "# Решения владельца\n\n- порог слов: 5000 — тонкие страницы по правилам проекта (docs/SEO.md)\n"
+        r = self._run(text)
+        self.assertTrue(lines_with(r.stdout, "! [B1]", "порог проекта 5000, decisions.md"), r.stdout)
+        r = self._run(text, "--min-words", "40")
+        self.assertFalse(lines_with(r.stdout, "! [B1]"), "флаг важнее строки в файле")
 
 
 class JsonCompare(unittest.TestCase):
